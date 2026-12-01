@@ -1533,7 +1533,11 @@ enum AmbienteJS {
   function avaliarModulo(codigo, url) {
     try { return (0, eval)(codigo + '\n//# sourceURL=' + url); }
     catch (e) {
-      if (!(e instanceof SyntaxError)) throw e;
+      // Em alguns caminhos do JavaScriptCore, erros de compilação atravessam
+      // a ponte do host sem preservar `instanceof SyntaxError`. Só reescreve
+      // quando a mensagem identifica erro de leitura; erros de execução nunca
+      // devem provocar uma segunda execução do módulo.
+      if (!(e instanceof SyntaxError) && !erroDeLeitura(e && e.message || e)) throw e;
       var novo = modernizar(codigo);
       if (novo === codigo) throw e;
       return (0, eval)(novo + '\n//# sourceURL=' + url);

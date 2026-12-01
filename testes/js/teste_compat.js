@@ -23,10 +23,11 @@ function montar(html,externos={},opts={}){
     if(t===undefined)return vm.runInContext(`__resposta(${id},404,"{}","","")`,ctx);
     if(guardar){guardados.set(u,t);vm.runInContext(`__resposta(${id},200,"{}","","")`,ctx)}
     else vm.runInContext(`__resposta(${id},200,"{}",${JSON.stringify(t)},"")`,ctx)},Math.random()*4)};
-  if(opts.jsc15){ // eval também não lê static blocks no JSC 15
-    const real=vm.runInContext('eval',ctx);ctx.eval=function(c){if(velho.test(String(c)))throw new (vm.runInContext('SyntaxError',ctx))("Unexpected token '{'");return real(c)};
+  if(opts.jsc15){ // eval também não lê static blocks nem lookbehind no JSC 15
+    const real=vm.runInContext('eval',ctx);ctx.eval=function(c){if(velho.test(String(c)))throw new (vm.runInContext('SyntaxError',ctx))("Unexpected token '{'");if(!/__rx\(/.test(String(c))&&/\(\?<[=!]/.test(String(c)))throw new Error('Invalid regular expression: invalid group specifier name');return real(c)};
   }
   vm.runInContext('var __log=[];',ctx);
+  vm.runInContext(fs.readFileSync('moderno.js','utf8'),ctx);
   vm.runInContext(fs.readFileSync('ambiente.js','utf8'),ctx);
   if(COMEXTRA)vm.runInContext(fs.readFileSync('extra.js','utf8'),ctx);
   ctx.__iniciar(JSON.stringify(parse(html)));
@@ -110,6 +111,10 @@ globalThis.__log.push(E.dentro);`;
  m=montar(`<html><body><script type="module" src="/mod.js"></script></body></html>`,{'/mod.js':SB.replace(/globalThis\./g,'globalThis.')+';export const ok=1;'},{jsc15:true});
  await esperar(120);
  ok(JSON.stringify(log(m))===JSON.stringify(esperado),'static { }: módulo também ('+JSON.stringify(log(m)).slice(0,60)+')');
+ // O JSC pode encaminhar erros de compilação como Error, não SyntaxError.
+ m=montar(`<html><body><script type="module" src="/lookbehind.js"></script></body></html>`,{'/lookbehind.js':`export const palavra=/(?<=cla)ude/;globalThis.__log.push(palavra.test('claude')?'lookbehind-module':'falhou');`},{jsc15:true});
+ await esperar(120);
+ ok(JSON.stringify(log(m))==='["lookbehind-module"]'&&m.erros.length===0,'lookbehind em módulo é reescrito após erro de leitura do JSC encaminhado como Error ('+m.erros+')');
  // não mexe em script que não tem o problema, nem repete script com erro de outro tipo
  m=montar(`<html><body><script>var __n=(typeof __n==='undefined'?0:__n)+1; globalThis.__log.push('uma vez'); foo.bar.baz();</script></body></html>`,{},{jsc15:true});
  await esperar(60);
