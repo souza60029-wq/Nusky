@@ -283,6 +283,16 @@ pub fn estilo_completo_ultimo(
 ) -> Estilo {
     let cand = casam(folha, alvo, pais, irmaos, e_ultimo);
     let mut d = Decl::default();
+    // O atributo `hidden` esconde o elemento, como a folha padrão do navegador (`[hidden] { display: none }`).
+    // Vem antes das regras da página, que podem desfazê-lo com um `display` próprio (como no navegador).
+    // Sem isto, o aviso "navegador desatualizado" do claude.ai e os elementos `hidden` do ChatGPT apareciam na tela.
+    if alvo
+        .atributos
+        .iter()
+        .any(|(n, v)| n == "hidden" && !v.eq_ignore_ascii_case("until-found"))
+    {
+        d.oculto = Some(true);
+    }
     for &i in &cand {
         aplica(&mut d, &folha.regras[i].decl);
     }
@@ -2236,6 +2246,27 @@ mod testes {
         let f = Folha::parse("p.café { display: none }");
         let alvo = info("p", "", &["café"], &[]);
         assert!(estilo_completo(&f, &alvo, &[], &[], None).oculto);
+    }
+
+    #[test]
+    fn atributo_hidden_esconde_sem_regra_da_pagina() {
+        let alvo = info("div", "", &[], &[("hidden", "")]);
+        assert!(oculto("p { color: red }", &alvo, &[], &[]));
+        // sem o atributo, nada muda
+        assert!(!oculto("p { color: red }", &info("div", "", &[], &[]), &[], &[]));
+    }
+
+    #[test]
+    fn atributo_hidden_pode_ser_desfeito_por_display_da_pagina() {
+        let alvo = info("div", "", &["a"], &[("hidden", "")]);
+        assert!(!oculto(".a { display: flex }", &alvo, &[], &[]));
+        assert!(oculto(".a { display: none }", &alvo, &[], &[]));
+    }
+
+    #[test]
+    fn atributo_hidden_until_found_nao_esconde() {
+        let alvo = info("div", "", &[], &[("hidden", "until-found")]);
+        assert!(!oculto("p { color: red }", &alvo, &[], &[]));
     }
 
     #[test]

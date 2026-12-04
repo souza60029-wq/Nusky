@@ -753,12 +753,15 @@ extension AmbienteJS {
   def(G, 'FileReader', FileReader);
 
   // ---------- armazenamento, notificações e outros que só dizem "não" ----------
+  // A requisição é um EventTarget de verdade: bibliotecas como a `idb` usam request.addEventListener('success'|'error').
+  // Com um objeto simples isso dava TypeError e a página ficava esperando o banco sem nenhum erro visível.
   function pedidoFalho(nome) {
-    var req = { result: undefined, error: null, readyState: 'pending', onsuccess: null, onerror: null, onblocked: null, onupgradeneeded: null, source: null, transaction: null };
+    var req = new G.EventTarget();
+    req.result = undefined; req.error = null; req.readyState = 'pending'; req.onsuccess = null; req.onerror = null; req.onblocked = null; req.onupgradeneeded = null; req.source = null; req.transaction = null;
     depois(function () {
       req.readyState = 'done'; req.error = erroDom('Banco de dados indisponível neste navegador', nome || 'UnknownError');
-      var e = new G.Event('error'); e.target = req;
-      if (typeof req.onerror === 'function') req.onerror(e);
+      var e = new G.Event('error');
+      try { req.dispatchEvent(e); } catch (x) {}
     });
     return req;
   }
@@ -786,6 +789,23 @@ extension AmbienteJS {
       getCurrentPosition: function (ok, no) { depois(function () { if (typeof no === 'function') no({ code: 1, message: 'User denied Geolocation', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 }); }); },
       watchPosition: function (ok, no) { this.getCurrentPosition(ok, no); return 0; },
       clearWatch: nada
+    });
+    // Web Locks: pedidos com o mesmo nome rodam um depois do outro (todos exclusivos); ifAvailable devolve null se já houver um.
+    var cadeiasLocks = Object.create(null);
+    def(nav, 'locks', {
+      request: function (nome, a, b) {
+        var cb = typeof a === 'function' ? a : b, opc = typeof a === 'function' ? {} : (a || {});
+        if (typeof cb !== 'function') return Promise.reject(new TypeError("Failed to execute 'request' on 'LockManager': parameter 2 is not of type 'Function'."));
+        nome = String(nome);
+        if (opc.ifAvailable && cadeiasLocks[nome]) return Promise.resolve().then(function () { return cb(null); });
+        var antes = cadeiasLocks[nome] || Promise.resolve();
+        var atual = antes.then(function () { return cb({ name: nome, mode: opc.mode || 'exclusive' }); });
+        var cauda = atual.then(function () {}, function () {});
+        cadeiasLocks[nome] = cauda;
+        cauda.then(function () { if (cadeiasLocks[nome] === cauda) delete cadeiasLocks[nome]; });
+        return atual;
+      },
+      query: function () { return Promise.resolve({ held: [], pending: [] }); }
     });
     def(nav, 'storage', { estimate: function () { return Promise.resolve({ quota: 1073741824, usage: 0 }); }, persist: function () { return Promise.resolve(false); }, persisted: function () { return Promise.resolve(false); } });
   }

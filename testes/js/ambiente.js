@@ -1039,10 +1039,10 @@
   };
 
   // ---------- rede ----------
-  var pedidos = {}, proxPedido = 1, pendentes = 0;
+  var pedidos = {}, proxPedido = 1, pendentes = 0, falhasRede = 0;
   function pedir(url, metodo, cab, corpo, ok, falha, guardar) {
     var id = proxPedido++; pendentes++;
-    pedidos[id] = { ok: ok, falha: falha };
+    pedidos[id] = { ok: ok, falha: falha, url: String(url), metodo: String(metodo || 'GET') };
     if (bloqueado(url)) { estat.bloqueados++; agendar(function () { G.__resposta(id, 204, '{}', '', ''); }, 0, [], false); return id; }
     try { G.__pedir(id, String(url), String(metodo || 'GET'), JSON.stringify(cab || {}), corpo == null ? '' : String(corpo), !!guardar); }
     catch (e) { delete pedidos[id]; pendentes--; falha(e); }
@@ -1051,6 +1051,8 @@
   G.__resposta = function (id, status, cabJson, texto, msgErro) {
     var p = pedidos[id]; if (!p) return;
     delete pedidos[id]; pendentes--;
+    // Diagnóstico: pedido que falhou ou voltou com erro (até 25 por página). Mostra se a página ficou esperando um dado que não veio.
+    if ((msgErro || status >= 400) && falhasRede++ < 25) erro('pedido ' + (msgErro ? 'falhou (' + msgErro + ')' : 'voltou ' + status) + ': ' + p.metodo + ' ' + p.url.slice(0, 200));
     try {
       if (msgErro) p.falha(new TypeError(msgErro));
       else p.ok({ status: status, cab: JSON.parse(cabJson || '{}'), texto: texto });
@@ -2007,9 +2009,22 @@
     subtle: undefined };
   G.CSS = { supports: function () { return false; }, escape: function (s) { return String(s).replace(/[^\w-]/g, '\\$&'); } };
   G.structuredClone = function (v) { return v === undefined ? v : JSON.parse(JSON.stringify(v)); };
-  G.reportError = function (e) { erro(String(e)); };
-  G.console = { log: nada, info: nada, debug: nada, warn: nada, trace: nada, table: nada, time: nada, timeEnd: nada, timeLog: nada, group: nada, groupEnd: nada, groupCollapsed: nada, dir: nada, assert: nada, count: nada, clear: nada,
-    error: function () { erro('console.error: ' + Array.prototype.join.call(arguments, ' ')); } };
+  G.reportError = function (e) { erro('reportError: ' + fmtConsole([e])); };
+  // console.error e os primeiros console.warn viram linhas do Diagnóstico (com Error e objetos legíveis, não "[object Object]").
+  function fmtConsole(args) {
+    return Array.prototype.map.call(args, function (a) {
+      if (a && typeof a === 'object') {
+        if (typeof a.message === 'string') return (a.name || 'Error') + ': ' + a.message;
+        try { var j = JSON.stringify(a); return j && j.length > 300 ? j.slice(0, 300) + '…' : j; } catch (e) { return '[objeto]'; }
+      }
+      return String(a);
+    }).join(' ').slice(0, 500);
+  }
+  var avisosConsole = 0;
+  G.console = { log: nada, info: nada, debug: nada, trace: nada, table: nada, time: nada, timeEnd: nada, timeLog: nada, group: nada, groupEnd: nada, groupCollapsed: nada, dir: nada, assert: nada, count: nada, clear: nada,
+    warn: function () { if (avisosConsole++ < 20) erro('console.warn: ' + fmtConsole(arguments)); },
+    error: function () { erro('console.error: ' + fmtConsole(arguments)); } };
+
   G.Event = Event; G.CustomEvent = CustomEvent; G.MouseEvent = MouseEvent; G.PointerEvent = subEvento('PointerEvent'); G.KeyboardEvent = subEvento('KeyboardEvent');
   G.FocusEvent = subEvento('FocusEvent'); G.TouchEvent = subEvento('TouchEvent'); G.InputEvent = subEvento('InputEvent'); G.ErrorEvent = subEvento('ErrorEvent');
   G.MessageEvent = subEvento('MessageEvent'); G.PopStateEvent = subEvento('PopStateEvent'); G.HashChangeEvent = subEvento('HashChangeEvent'); G.StorageEvent = subEvento('StorageEvent');

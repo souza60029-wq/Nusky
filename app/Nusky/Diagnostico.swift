@@ -616,21 +616,22 @@ enum DiagnosticoJS {
         let tempoTotal = CFAbsoluteTimeGetCurrent() - inicio
 
         // Alguns sites (claude.ai) só montam a tela depois da primeira exibição, no modo vivo. O diagnóstico espera
-        // um pouco (até 10 s, ou 2 s sem mudança) e usa o último HTML que o app montou: é a página que o usuário vê.
+        // um pouco (no mínimo 8 s e até 20 s, parando quando passam 3 s sem mudança) e usa o último HTML que o app montou:
+        // é a página que o usuário vê. Com 2,5 s o relatório fechava antes de o app terminar de montar (claude.ai, ChatGPT).
         let vivo = HTMLVivo()
         var esperaViva = 0.0
         if let sessao = rodado.sessao {
             sessao.ligar { vivo.guardar($0) }
             var vistos = vivo.atualizacoes
             var ultimaMudanca = 0.0
-            while esperaViva < 10 {
+            while esperaViva < 20 {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 esperaViva += 0.5
                 if vivo.atualizacoes != vistos {
                     vistos = vivo.atualizacoes
                     ultimaMudanca = esperaViva
                 }
-                if vistos > 0 && esperaViva - ultimaMudanca >= 2 { break }
+                if vistos > 0 && esperaViva >= 8 && esperaViva - ultimaMudanca >= 3 { break }
             }
         }
         // O diagnóstico só olha o resultado: a sessão viva não pode ficar aberta (memória).

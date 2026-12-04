@@ -27,6 +27,29 @@ Os relatórios do claude.ai e do chatgpt.com mostram `Itens desenhados: 0` nos d
 
 *Nada disto foi compilado nem rodou no iPhone.* Os testes de JavaScript (`node rodar-tudo.js`) passam; o Swift só foi revisado.
 
+### Rodada 9b: os diagnósticos depois da rodada 9 (0 erros nos dois sites, mas nada na tela)
+
+Com a rodada 9, o erro do `__rx` e o do `c.startTime` sumiram (`Erros: 0` no claude.ai e no ChatGPT). O claude.ai passou a
+mostrar a mensagem "This page ran into a problem / Your device's software is out of date" e o ChatGPT segue em branco.
+
+- **O motor ignorava o atributo `hidden`.** Nenhuma regra do motor tratava `[hidden]` (o CSS dos sites até tem a regra, mas com
+  `:where(:not(...))`, que o motor não lê). Elementos `hidden` apareciam na tela: é a explicação mais provável para o aviso do
+  claude.ai estar visível mesmo com o perfil mandando escondê-lo, e vale também para o `#static-composer` e outros. Agora
+  `hidden` esconde o elemento (menos `hidden="until-found"`), **antes** das regras da página, então um `display` próprio da
+  página ainda o desfaz, como no navegador. Mudou `css.rs` (`estilo_completo_ultimo`), `layout.rs` e `diagnostico.rs` (o
+  `hidden` agora entra sempre nos atributos do elemento) e há 3 testes novos em `css::testes`. **Rust não foi compilado aqui:
+  o CI confirma.**
+- **`indexedDB.open()` devolvia um objeto simples**, sem `addEventListener`. Bibliotecas como a `idb` (e as que ela alimenta)
+  chamam `request.addEventListener('success'|'error')`: dava TypeError dentro de uma promessa e o app ficava esperando o banco
+  sem nenhum erro visível. Agora a requisição é um `EventTarget` que dispara `error` (como um navegador sem banco). *Testado.*
+- **`navigator.locks` (Web Locks) não existia.** Código que o usa sem checar quebrava. Agora há `request` (fila por nome,
+  `ifAvailable`) e `query`. *Testado.*
+- **Mais pistas no Diagnóstico**, porque o motivo de a tela não montar continua sem prova:
+  - pedidos de rede que falharam ou voltaram com status 400 ou mais (até 25) aparecem em "Erros", com método e endereço;
+  - `console.warn` (os 20 primeiros) e `console.error` aparecem em "Erros", com `Error` e objetos legíveis;
+  - `reportError` ganhou prefixo e formato legível;
+  - a espera no modo vivo passou de "2,5 s" para no mínimo 8 s e até 20 s (antes o relatório fechava antes de o app terminar).
+
 ### Rodada 8: o que os relatórios do claude.ai e do arena.ai mostraram
 
 Os relatórios novos ainda eram do build da rodada 6 (sem as seções da rodada 7), mas já dizem bastante:

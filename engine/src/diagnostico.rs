@@ -833,10 +833,16 @@ fn rotulo(info: &Info) -> String {
 /// Monta a identificação do elemento (tag, id, classes e atributos citados no CSS).
 /// Só lê os atributos listados em `nomes`, igual ao layout.
 fn info_do_elemento(el: &Element, nomes: &[String]) -> Info {
-    let atributos = nomes
+    let mut atributos: Vec<(String, String)> = nomes
         .iter()
         .filter_map(|nome| el.attr(nome).map(|v| (nome.clone(), v.to_string())))
         .collect();
+    // `hidden` entra sempre: ele esconde o elemento mesmo que nenhuma regra da página o cite (ver `estilo_completo_ultimo`).
+    if !atributos.iter().any(|(n, _)| n == "hidden") {
+        if let Some(v) = el.attr("hidden") {
+            atributos.push(("hidden".to_string(), v.to_string()));
+        }
+    }
     Info {
         tag: el.tag.clone(),
         id: el.attr("id").unwrap_or("").to_string(),

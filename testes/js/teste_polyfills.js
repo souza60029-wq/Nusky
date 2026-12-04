@@ -47,6 +47,12 @@ let falhas = 0; const ok = (c, m) => { if (!c) { falhas++; console.log('FALHOU:'
   const q = e => ev(h, e);
   ok(q('typeof Promise.withResolvers') === 'undefined' && q('typeof [].toSorted') === 'undefined' && q('typeof Object.groupBy') === 'undefined', 'honesto: não define o JavaScript novo');
   ok(q('typeof TextDecoderStream') === 'undefined' && q('typeof AbortSignal.timeout') === 'undefined', 'honesto: some o que o Safari 15 não tem (streams de texto, AbortSignal.timeout)');
+  // indexedDB e Web Locks (rodada 9)
+  ev(ctx, "var __idb=[];var __rq=indexedDB.open('x');__rq.addEventListener('error',function(e){__idb.push('listener:'+e.type)});__rq.onerror=function(){__idb.push('onerror')}");
+  ev(ctx, "var __lk=[];navigator.locks.request('a',function(l){__lk.push('1:'+l.name);return new Promise(function(r){setTimeout(function(){__lk.push('1fim');r(7)},5)})}).then(function(v){__lk.push('v'+v)});navigator.locks.request('a',function(l){__lk.push('2')});navigator.locks.request('a',{ifAvailable:true},function(l){__lk.push('livre:'+l)})");
+  ev(ctx, '__vivo()'); for (let k = 0; k < 8; k++) { await new Promise(r => setTimeout(r, 20)); ev(ctx, '__tick()'); }
+  t("__idb.slice().sort()", ['listener:error', 'onerror'], 'indexedDB.open: addEventListener e onerror recebem o erro');
+  t("__lk.join(',')", '1:a,livre:null,1fim,v7,2', 'navigator.locks: pedidos do mesmo nome rodam em fila, ifAvailable devolve null');
   // performance (rodada 9): o ChatGPT lê entradas de navegação/pintura e o retorno de mark/measure.
   t("performance.getEntriesByType('navigation').length", 1, 'performance: uma entrada de navegação');
   t("performance.getEntriesByType('navigation')[0].startTime", 0, 'performance: navigation[0].startTime existe');
