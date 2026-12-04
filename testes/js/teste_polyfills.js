@@ -47,6 +47,18 @@ let falhas = 0; const ok = (c, m) => { if (!c) { falhas++; console.log('FALHOU:'
   const q = e => ev(h, e);
   ok(q('typeof Promise.withResolvers') === 'undefined' && q('typeof [].toSorted') === 'undefined' && q('typeof Object.groupBy') === 'undefined', 'honesto: não define o JavaScript novo');
   ok(q('typeof TextDecoderStream') === 'undefined' && q('typeof AbortSignal.timeout') === 'undefined', 'honesto: some o que o Safari 15 não tem (streams de texto, AbortSignal.timeout)');
+  // performance (rodada 9): o ChatGPT lê entradas de navegação/pintura e o retorno de mark/measure.
+  t("performance.getEntriesByType('navigation').length", 1, 'performance: uma entrada de navegação');
+  t("performance.getEntriesByType('navigation')[0].startTime", 0, 'performance: navigation[0].startTime existe');
+  t("performance.getEntriesByType('paint').find(function(e){return e.name==='first-contentful-paint'}).startTime > 0", true, 'performance: first-contentful-paint existe');
+  t("typeof performance.mark('a').startTime", 'number', 'performance.mark devolve a entrada');
+  t("(performance.mark('b'),performance.measure('m','a','b')).entryType", 'measure', 'performance.measure devolve a entrada');
+  t("performance.getEntriesByName('a','mark').length", 1, 'performance: getEntriesByName acha a marca');
+  t("typeof performance.measure('m2',{start:0}).duration", 'number', 'performance.measure aceita opções');
+  t("PerformanceObserver.supportedEntryTypes.indexOf('paint') >= 0", true, 'PerformanceObserver aceita paint');
+  ev(ctx, "var __po=[];new PerformanceObserver(function(l){__po.push(l.getEntries().length)}).observe({type:'paint',buffered:true})");
+  ev(ctx, '__vivo()'); for (let k = 0; k < 4; k++) { await new Promise(r => setTimeout(r, 20)); ev(ctx, '__tick()'); }
+  t("__po.length > 0 && __po[0] === 2", true, 'PerformanceObserver buffered entrega as pinturas');
   ok(q('RegExp !== __rxNativo') === true, 'honesto: o RegExp continua com o motor de reserva (trocar quebrava o início do claude.ai)');
   const normal = nova({}, false).ctx;
   ok(ev(normal, 'typeof TextDecoderStream') === 'function', 'sem honesto: TextDecoderStream continua existindo');

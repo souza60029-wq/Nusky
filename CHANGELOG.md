@@ -2,6 +2,31 @@
 
 ## Próxima versão (a partir da 0.0.5)
 
+### Rodada 9: por que o claude.ai parou de abrir e o erro do ChatGPT
+
+Os relatórios do claude.ai e do chatgpt.com mostram `Itens desenhados: 0` nos dois. As causas achadas:
+
+- **claude.ai: a reescrita de regex quebrava o módulo inteiro (bug meu da rodada 6).** O erro era
+  `Unexpected identifier '__rx'. Expected ')' to end an argument list` em `index-*.js` e `shared-38-*.js`.
+  O palpite "depois de `)` ou `}` pode ser regex" olhava o trecho entre a barra e a próxima barra (ou o fim da linha). Numa
+  divisão como `f(g(1)/2, new RegExp("(?<=a)b"))` esse trecho contém `(?<=` numa *string* mais adiante, então a divisão
+  virava um regex falso e o código saía `f(g(1)__rx("2,new RegExp(...)","")`. Sem o `index-*.js` o app nunca monta (`#root`
+  vazio). Reproduzido no Node com o código do app e corrigido:
+  - Depois de `)` não há mais palpite. Regex só é aceito logo depois do cabeçalho de `if`/`while`/`for`/`with`
+    (a pilha de parênteses sabe quando o `)` fecha um cabeçalho desses).
+  - Depois de `}` o palpite ficou, mas só vale se o literal fecha com `/` na mesma linha e não traz aspas no corpo.
+  - **Segunda tentativa.** Se mesmo assim o código reescrito não ler, o app tenta de novo no modo estrito (sem o palpite do `}`).
+  - Conferido contra 44 arquivos reais com lookbehind (nenhum quebrou) e 8 casos novos em `teste_modernizar.js`.
+- **ChatGPT: `undefined is not an object (evaluating 'c.startTime')`.** `performance.getEntriesByType(...)` devolvia sempre `[]`
+  e `performance.mark`/`measure` devolviam `undefined`. Agora há uma entrada de navegação (`startTime` 0 e os tempos do
+  `PerformanceNavigationTiming`), as entradas `first-paint` e `first-contentful-paint`, `mark`/`measure` que devolvem a entrada
+  (com `detail` e opções), `getEntries`, `getEntriesByName`, `performance.timing` completo e um `PerformanceObserver` que entrega
+  as entradas existentes (`buffered`) e as marcas novas. *Testado no Node.* **É a causa mais provável do erro, não uma certeza de
+  que o ChatGPT vai abrir:** a tela dele depende só de JavaScript (o HTML do servidor não tem texto).
+- **Diagnóstico.** Erros de módulo agora trazem linha e coluna (ou o começo da pilha) para o próximo relatório apontar o ponto exato.
+
+*Nada disto foi compilado nem rodou no iPhone.* Os testes de JavaScript (`node rodar-tudo.js`) passam; o Swift só foi revisado.
+
 ### Rodada 8: o que os relatórios do claude.ai e do arena.ai mostraram
 
 Os relatórios novos ainda eram do build da rodada 6 (sem as seções da rodada 7), mas já dizem bastante:

@@ -16,4 +16,20 @@ ok(mod('var a=8,b=2,c=2;a/b/c') === 'var a=8,b=2,c=2;a/b/c' && JSON.stringify(ro
 ok(JSON.stringify(roda('var f=(x)=>x/2;__r.push(f(8)/2)')) === '[2]', 'divisão depois de ")" continua divisão');
 ok(JSON.stringify(roda('class A{static{A.v=5}}__r.push(A.v)')) === '[5]', 'bloco static continua funcionando');
 ok(JSON.stringify(roda('var t=`${(()=>{class B{static{B.w=7}};return B.w})()}`;__r.push(t)')) === '["7"]', 'bloco static dentro de template');
+// Regressão do claude.ai (rodada 9): divisão depois de ")" ou "}" com "(?<=" numa string mais adiante virava um regex falso
+// e o módulo inteiro falhava com "Unexpected identifier '__rx'".
+const parseia = (c) => { try { new vm.Script(c); return true; } catch (e) { return false; } };
+const casos = [
+  'f(g(1)/2,new RegExp("(?<=a)b"))',
+  'var b=(function(){return 4})()/2;var r=new RegExp("(?<!a)b");',
+  'var a={x:8},b=(function(){return a})().x/2,r=new RegExp("(?<=x)y"),c=b/2',
+  'var n=(4)/2;var s="(?<=a)";var t=`${(2)/1}(?<!b)`;',
+];
+casos.forEach((c, i) => ok(parseia(mod(c)) && mod(c) === c, 'divisão com lookbehind só em string não vira __rx (caso ' + (i + 1) + ')'));
+ok(JSON.stringify(roda('if(1)/(?<=a)b/.test("ab")&&__r.push("if")')) === '["if"]', 'regex logo depois do cabeçalho de if continua trocado');
+ok(JSON.stringify(roda('var q=0;while(q<1)/(?<=a)b/.test("ab"),q++;__r.push(q)')) === '[1]', 'regex depois de while (…) também');
+ok(JSON.stringify(roda('var x=(2)/1;__r.push(/(?<=a)b/.test("ab"),x)')) === '[true,2]', 'regex literal comum com lookbehind depois de uma divisão');
+ok(mod('if(a){b()}/(?<=x)y/.test(z)').indexOf('__rx(') >= 0, 'regex depois de "}" fechado e sem aspas ainda é trocado');
+const estr = ctx.__modernizar('if(a){b()}/(?<=x)y/.test(z)', true);
+ok(estr.indexOf('__rx(') < 0, 'modo estrito não usa o palpite do "}"');
 console.log(falhas ? 'FALHAS: ' + falhas : 'TUDO OK'); process.exit(falhas ? 1 : 0);

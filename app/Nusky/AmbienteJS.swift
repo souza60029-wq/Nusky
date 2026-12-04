@@ -1208,6 +1208,19 @@ enum AmbienteJS {
     }
     return src.length;
   }
+  // Como pularRegex, mas devolve -1 se não achar a barra de fechamento antes do fim da linha.
+  function regexFechado(src, i) {
+    var dentro = false;
+    for (i++; i < src.length; i++) {
+      var c = src.charCodeAt(i);
+      if (c === 92) i++;
+      else if (c === 10) return -1;
+      else if (c === 91) dentro = true;
+      else if (c === 93) dentro = false;
+      else if (c === 47 && !dentro) { i++; while (i < src.length && ehIdent(src.charCodeAt(i))) i++; return i; }
+    }
+    return -1;
+  }
   // devolve o índice logo depois do '}' que fecha o "${" aberto antes de i
   function pularCodigoAte(src, i) {
     var prof = 0, prev = '';
@@ -1447,19 +1460,23 @@ enum AmbienteJS {
     return r;
   }
   function acordarEspera(r) { var e = r.espera; r.espera = []; e.forEach(function (f) { f(); }); }
-  function falharModulo(r, e) { r.estado = 4; r.erro = e; erro('módulo ' + r.url + ': ' + (e && e.message || e)); acordarEspera(r); }
+  function falharModulo(r, e) {
+    r.estado = 4; r.erro = e;
+    var pos = e && e.line ? ' (linha ' + e.line + ', coluna ' + (e.column || 0) + ')' : '', pilha = e && typeof e.stack === 'string' ? ' | pilha: ' + e.stack.split('\n').slice(0, 3).join(' « ').slice(0, 300) : '';
+    erro('módulo ' + r.url + ': ' + (e && e.message || e) + pos + (pos ? '' : pilha)); acordarEspera(r);
+  }
   // Reescreve sintaxe que o JavaScriptCore do iOS 15 ainda não conhece (Safari 16.4): blocos "static { ... }" de classe e
   // regex com lookbehind (?<=...) / (?<!...), que passam a usar o motor de regex do app.
   // Cada bloco vira um campo estático que roda os mesmos comandos, na mesma ordem e com o mesmo `this`:
   //   static { corpo }   ->   static __nsb0=(()=>{ corpo })();
   // Só é chamada quando o script falhou ao ler, então scripts comuns não pagam nada.
-  function modernizar(src) {
+  function modernizar(src, estrito) {
     if (!/static\s*\{/.test(src) && !/\(\?<[=!]/.test(src) && !/\/[dgimsuy]*v[dgimsuy]*(?![\w$])/.test(src)) return src;
     var n = src.length, ed = [], k = 0;
     // Varre o código de `i` até `lim`. As expressões dentro de `${ }` de um template também são varridas (recursão):
     // um regex com lookbehind ali dentro também precisa ser trocado.
     function varrer(i, lim) {
-      var prev = '', prevIni = -1, antesPonto = false, pilha = [];
+      var prev = '', prevIni = -1, antesPonto = false, pilha = [], pp = [];
       while (i < lim) {
         var c = src.charCodeAt(i);
         if (c <= 32) { i++; continue; }
@@ -1467,13 +1484,18 @@ enum AmbienteJS {
           var d = src.charCodeAt(i + 1);
           if (d === 47) { var f = src.indexOf('\n', i); i = f < 0 ? n : f; continue; }
           if (d === 42) { var g = src.indexOf('*/', i + 2); i = g < 0 ? n : g + 2; continue; }
-          var permitido = regexPermitido(prev), fimRx = 0, lit = '';
+          var permitido = regexPermitido(prev) || prev === ')c', fimRx = 0, lit = '';
           if (permitido) { fimRx = pularRegex(src, i); lit = src.slice(i, fimRx); }
-          else if (prev === ')' || prev === '}') {
-            // Depois de `)` ou `}` a barra costuma ser divisão, mas pode ser regex (`if (x) /re/.test(y)`). Como `(?<=` e
-            // `(?<!` não existem em código JavaScript fora de regex e strings, um lookbehind aqui prova que é um regex.
-            var fx = pularRegex(src, i), lt = src.slice(i, fx);
-            if (/\(\?<[=!]/.test(lt) && lt.indexOf('\n') < 0 && lt.length < 4000) { permitido = true; fimRx = fx; lit = lt; }
+          else if (prev === '}' && !estrito) {
+            // Depois de `}` a barra costuma ser divisão, mas pode ser regex (`if (x) {} /re/.test(y)`). Só vale como regex se
+            // o literal fecha com `/` na mesma linha, tem lookbehind e não traz aspas no corpo: sem isso, uma divisão seguida
+            // de uma string com "(?<=" mais adiante virava um "regex" falso e quebrava o módulo inteiro (claude.ai).
+            // Depois de `)` não há mais palpite: só é regex logo depois do cabeçalho de if/while/for/with (`)c`).
+            var fx = regexFechado(src, i);
+            if (fx > 0) {
+              var lt = src.slice(i, fx);
+              if (/\(\?<[=!]/.test(lt) && lt.length < 4000 && !/["'`]/.test(lt.slice(1, lt.lastIndexOf('/')).replace(/\\[\s\S]/g, '').replace(/\[[^\]]*\]/g, ''))) { permitido = true; fimRx = fx; lit = lt; }
+            }
           }
           if (permitido) {
             // Regex com lookbehind, que o iOS 15 não lê: vira uma chamada ao motor de regex do app (__rx).
@@ -1490,6 +1512,8 @@ enum AmbienteJS {
         }
         if (c === 39 || c === 34) { i = pularString(src, i, c); prev = 'str'; continue; }
         if (c === 96) { i = varrerTemplate(i); prev = 'str'; continue; }
+        if (c === 40) { pp.push((prev === 'if' || prev === 'while' || prev === 'for' || prev === 'with') && !antesPonto); prev = '('; i++; continue; }
+        if (c === 41) { prev = pp.pop() ? ')c' : ')'; i++; continue; }
         if (c === 123) { pilha.push(prev === 'static' && !antesPonto ? { ini: prevIni, abre: i } : null); prev = '{'; i++; continue; }
         if (c === 125) {
           var e = pilha.pop();
@@ -1540,7 +1564,13 @@ enum AmbienteJS {
       if (!(e instanceof SyntaxError) && !erroDeLeitura(e && e.message || e)) throw e;
       var novo = modernizar(codigo);
       if (novo === codigo) throw e;
-      return (0, eval)(novo + '\n//# sourceURL=' + url);
+      try { return (0, eval)(novo + '\n//# sourceURL=' + url); }
+      catch (e2) {
+        // A reescrita também falhou ao ler: tenta de novo sem os palpites (modo estrito).
+        var estr = modernizar(codigo, true);
+        if (estr === novo || estr === codigo || !erroDeLeitura(e2 && e2.message || e2)) throw e2;
+        return (0, eval)(estr + '\n//# sourceURL=' + url);
+      }
     }
   }
   function preparar(r, texto) {
@@ -1673,7 +1703,10 @@ enum AmbienteJS {
     if (m && erroDeLeitura(m) && typeof G.__fonteGuardada === 'function') {
       // O script nem chegou a rodar: tenta de novo com a sintaxe nova reescrita (static { } de classe).
       var fonte = G.__fonteGuardada(String(url)), novo = fonte ? modernizar(fonte) : fonte;
-      if (novo && novo !== fonte) m = G.__avaliar(String(url), novo);
+      if (novo && novo !== fonte) {
+        m = G.__avaliar(String(url), novo);
+        if (m && erroDeLeitura(m)) { var estr = modernizar(fonte, true); if (estr !== novo && estr !== fonte) m = G.__avaliar(String(url), estr); }
+      }
       else if (fonte) m += trechoDoErro(fonte, m);
     }
     if (m) erro(m);
@@ -1684,7 +1717,10 @@ enum AmbienteJS {
       var texto = String(codigo), msg = G.__avaliar(String(origem), texto);
       if (msg && erroDeLeitura(msg)) {
         var novo = modernizar(texto);
-        if (novo !== texto) msg = G.__avaliar(String(origem), novo); else msg += trechoDoErro(texto, msg);
+        if (novo !== texto) {
+          msg = G.__avaliar(String(origem), novo);
+          if (msg && erroDeLeitura(msg)) { var estr = modernizar(texto, true); if (estr !== novo && estr !== texto) msg = G.__avaliar(String(origem), estr); }
+        } else msg += trechoDoErro(texto, msg);
       }
       if (msg) erro(msg);
       return;
@@ -1880,8 +1916,76 @@ enum AmbienteJS {
     sendBeacon: function () { return true; }, serviceWorker: undefined, mediaDevices: undefined, permissions: { query: function () { return Promise.resolve({ state: 'denied' }); } },
     userAgentData: undefined, connection: { effectiveType: '4g', saveData: false } };
   G.localStorage = proxyArmazenamento(); G.sessionStorage = proxyArmazenamento();
-  G.performance = { now: function () { return Date.now() - inicioMs; }, timeOrigin: inicioMs, mark: nada, measure: nada, getEntriesByType: function () { return []; }, getEntriesByName: function () { return []; }, clearMarks: nada, clearMeasures: nada,
-    timing: { navigationStart: inicioMs }, memory: undefined };
+  // performance: marcas, medidas e as entradas de navegação e pintura que os sites leem (ex.: getEntriesByType('navigation')[0].startTime).
+  // Antes tudo devolvia vazio/undefined e o ChatGPT quebrava com "undefined is not an object (evaluating 'c.startTime')".
+  var perfLista = [], perfObs = [];
+  function perfAgora() { return Date.now() - inicioMs; }
+  function perfEntrada(nome, tipo, ini, dur, detalhe) {
+    var e = { name: nome, entryType: tipo, startTime: ini, duration: dur || 0, detail: detalhe === undefined ? null : detalhe };
+    e.toJSON = function () { return { name: e.name, entryType: e.entryType, startTime: e.startTime, duration: e.duration, detail: e.detail }; };
+    return e;
+  }
+  function perfNavegacao() {
+    var t = Math.max(1, perfAgora()), e = perfEntrada(pagina.href, 'navigation', 0, t);
+    e.initiatorType = 'navigation'; e.nextHopProtocol = 'h2'; e.type = 'navigate'; e.redirectCount = 0; e.serverTiming = [];
+    e.workerStart = 0; e.redirectStart = 0; e.redirectEnd = 0; e.fetchStart = 1; e.domainLookupStart = 1; e.domainLookupEnd = 1;
+    e.connectStart = 1; e.connectEnd = 1; e.secureConnectionStart = 1; e.requestStart = 2; e.responseStart = 3; e.responseEnd = 4;
+    e.transferSize = 0; e.encodedBodySize = 0; e.decodedBodySize = 0; e.unloadEventStart = 0; e.unloadEventEnd = 0;
+    e.domInteractive = Math.round(t * 0.6); e.domContentLoadedEventStart = Math.round(t * 0.7); e.domContentLoadedEventEnd = Math.round(t * 0.7);
+    e.domComplete = Math.round(t * 0.9); e.loadEventStart = Math.round(t * 0.9); e.loadEventEnd = Math.round(t * 0.9);
+    return e;
+  }
+  function perfPintura() { return [perfEntrada('first-paint', 'paint', 120, 0), perfEntrada('first-contentful-paint', 'paint', 120, 0)]; }
+  function perfTodas() { return [perfNavegacao()].concat(perfPintura(), perfLista); }
+  function perfPorTipo(t) { t = String(t); return perfTodas().filter(function (e) { return e.entryType === t; }); }
+  function perfPorNome(n, t) { n = String(n); return perfTodas().filter(function (e) { return e.name === n && (t === undefined || e.entryType === String(t)); }); }
+  function perfPonto(x, padrao) {
+    if (typeof x === 'number') return x;
+    if (x === undefined || x === null) return padrao;
+    var m = perfLista.filter(function (e) { return e.entryType === 'mark' && e.name === String(x); });
+    if (m.length) return m[m.length - 1].startTime;
+    if (String(x) === 'navigationStart') return 0;
+    throw new SyntaxError("The mark '" + x + "' does not exist");
+  }
+  function perfAvisar(e) {
+    perfObs.forEach(function (o) {
+      if (o.tipos.indexOf(e.entryType) < 0) return;
+      G.setTimeout(function () { try { o.cb(perfLote([e]), o.obs); } catch (x) { erro('PerformanceObserver: ' + (x && x.message || x)); } }, 0);
+    });
+  }
+  function perfLote(lista) {
+    return { getEntries: function () { return lista.slice(); }, getEntriesByType: function (t) { return lista.filter(function (e) { return e.entryType === String(t); }); },
+      getEntriesByName: function (n, t) { return lista.filter(function (e) { return e.name === String(n) && (t === undefined || e.entryType === String(t)); }); } };
+  }
+  G.performance = { now: perfAgora, timeOrigin: inicioMs,
+    mark: function (nome, opc) {
+      var ini = opc && typeof opc.startTime === 'number' ? opc.startTime : perfAgora();
+      var e = perfEntrada(String(nome), 'mark', ini, 0, opc && opc.detail);
+      perfLista.push(e); if (perfLista.length > 500) perfLista.splice(0, 100);
+      perfAvisar(e); return e;
+    },
+    measure: function (nome, a, b) {
+      var ini = 0, fim = perfAgora(), detalhe;
+      if (a && typeof a === 'object') {
+        detalhe = a.detail;
+        if (a.start !== undefined) ini = perfPonto(a.start, 0);
+        if (a.end !== undefined) fim = perfPonto(a.end, fim);
+        else if (typeof a.duration === 'number') fim = ini + a.duration;
+        if (a.start === undefined && a.end !== undefined && typeof a.duration === 'number') ini = fim - a.duration;
+      } else { if (a !== undefined) ini = perfPonto(a, 0); if (b !== undefined) fim = perfPonto(b, fim); }
+      var e = perfEntrada(String(nome), 'measure', ini, fim - ini, detalhe);
+      perfLista.push(e); if (perfLista.length > 500) perfLista.splice(0, 100);
+      perfAvisar(e); return e;
+    },
+    getEntries: perfTodas, getEntriesByType: perfPorTipo, getEntriesByName: perfPorNome,
+    clearMarks: function (n) { perfLista = perfLista.filter(function (e) { return e.entryType !== 'mark' || (n !== undefined && e.name !== String(n)); }); },
+    clearMeasures: function (n) { perfLista = perfLista.filter(function (e) { return e.entryType !== 'measure' || (n !== undefined && e.name !== String(n)); }); },
+    clearResourceTimings: nada, setResourceTimingBufferSize: nada,
+    toJSON: function () { return { timeOrigin: inicioMs }; },
+    timing: { navigationStart: inicioMs, unloadEventStart: 0, unloadEventEnd: 0, redirectStart: 0, redirectEnd: 0, fetchStart: inicioMs, domainLookupStart: inicioMs, domainLookupEnd: inicioMs,
+      connectStart: inicioMs, connectEnd: inicioMs, secureConnectionStart: inicioMs, requestStart: inicioMs, responseStart: inicioMs, responseEnd: inicioMs, domLoading: inicioMs,
+      domInteractive: inicioMs, domContentLoadedEventStart: inicioMs, domContentLoadedEventEnd: inicioMs, domComplete: inicioMs, loadEventStart: inicioMs, loadEventEnd: inicioMs },
+    navigation: { type: 0, redirectCount: 0 }, eventCounts: typeof Map === 'function' ? new Map() : undefined, memory: undefined };
   G.screen = { width: pagina.largura, height: pagina.altura, availWidth: pagina.largura, availHeight: pagina.altura, colorDepth: 24, pixelDepth: 24, orientation: { type: 'portrait-primary', angle: 0, addEventListener: nada } };
   G.innerWidth = pagina.largura; G.innerHeight = pagina.altura; G.outerWidth = pagina.largura; G.outerHeight = pagina.altura;
   G.devicePixelRatio = pagina.escala; G.scrollX = 0; G.scrollY = 0; G.pageXOffset = 0; G.pageYOffset = 0;
@@ -1998,9 +2102,21 @@ enum AmbienteJS {
   ResizeObserver.prototype.disconnect = function () { this.__alvos = []; };
   G.ResizeObserver = ResizeObserver;
 
-  function PerformanceObserver(cb) { this.__cb = cb; }
-  PerformanceObserver.prototype.observe = nada; PerformanceObserver.prototype.disconnect = nada; PerformanceObserver.prototype.takeRecords = function () { return []; };
-  PerformanceObserver.supportedEntryTypes = ['mark', 'measure', 'navigation', 'resource'];
+  function PerformanceObserver(cb) { this.__cb = cb; this.__reg = null; }
+  // observe({ type, buffered }) ou observe({ entryTypes }): entrega as entradas já existentes (buffered) e as marcas/medidas novas.
+  PerformanceObserver.prototype.observe = function (opc) {
+    opc = opc || {};
+    var tipos = opc.entryTypes ? Array.prototype.slice.call(opc.entryTypes).map(String) : (opc.type ? [String(opc.type)] : []);
+    this.disconnect();
+    var reg = { cb: this.__cb, obs: this, tipos: tipos }; this.__reg = reg; perfObs.push(reg);
+    if (opc.buffered || opc.entryTypes) {
+      var antigas = perfTodas().filter(function (e) { return tipos.indexOf(e.entryType) >= 0 && e.entryType !== 'navigation' || (opc.buffered && e.entryType === 'navigation' && tipos.indexOf('navigation') >= 0); });
+      if (antigas.length) G.setTimeout(function () { if (reg === reg.obs.__reg) { try { reg.cb(perfLote(antigas), reg.obs); } catch (x) { erro('PerformanceObserver: ' + (x && x.message || x)); } } }, 0);
+    }
+  };
+  PerformanceObserver.prototype.disconnect = function () { var i = perfObs.indexOf(this.__reg); if (i >= 0) perfObs.splice(i, 1); this.__reg = null; };
+  PerformanceObserver.prototype.takeRecords = function () { return []; };
+  PerformanceObserver.supportedEntryTypes = ['mark', 'measure', 'navigation', 'paint', 'resource'];
   G.PerformanceObserver = PerformanceObserver;
 
   // <template>: o conteúdo fica num fragmento à parte. Sites como o GitHub fazem template.content.appendChild(...).
