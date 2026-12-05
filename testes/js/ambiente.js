@@ -2225,5 +2225,17 @@
     pedirTick();
     return JSON.stringify({ ok: 1, href: href });
   };
+  // Diagnóstico: o que ainda está esperando (pedido sem resposta, módulo que não terminou, temporizadores na fila).
+  G.__pendencias = function () {
+    var l = [], ped = Object.keys(pedidos).map(function (k) { return pedidos[k]; });
+    l.push('Pedidos de rede sem resposta: ' + ped.length);
+    ped.slice(0, 15).forEach(function (p) { l.push('  ' + p.metodo + ' ' + String(p.url).slice(0, 170)); });
+    var todos = Object.keys(modulos).map(function (k) { return modulos[k]; }), abertos = todos.filter(function (r) { return r.estado < 3; });
+    l.push('Módulos não concluídos: ' + abertos.length + ' de ' + todos.length + ' (estado 1 baixando/lendo, 2 executando)');
+    abertos.slice(0, 15).forEach(function (r) { l.push('  estado ' + r.estado + ' ' + String(r.url).slice(0, 170)); });
+    l.push('Módulos com erro: ' + todos.filter(function (r) { return r.estado === 4; }).length);
+    l.push('Temporizadores na fila: ' + fila.length);
+    return l.join('\n');
+  };
   G.__estatisticas = function () { return JSON.stringify({ executados: estat.executados, ignorados: estat.ignorados, bloqueados: estat.bloqueados, timers: execTimers, pendentes: pendentes, vivo: vivo }); };
 })(this);

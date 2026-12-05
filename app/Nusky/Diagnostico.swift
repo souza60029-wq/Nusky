@@ -634,6 +634,9 @@ enum DiagnosticoJS {
                 if vistos > 0 && esperaViva >= 8 && esperaViva - ultimaMudanca >= 3 { break }
             }
         }
+        // Antes de fechar, pergunta o que ficou esperando: é a pista quando nada erra e a tela não monta.
+        var pendencias = ""
+        if let sessao = rodado.sessao { pendencias = await sessao.pendencias() }
         // O diagnóstico só olha o resultado: a sessão viva não pode ficar aberta (memória).
         rodado.sessao?.fechar()
 
@@ -662,6 +665,10 @@ enum DiagnosticoJS {
         let final = vivo.ultimo ?? rodado.html
         if rodado.sessao != nil {
             linhas.append("Espera no modo vivo: \(String(format: "%.1f", esperaViva)) s, \(vivo.atualizacoes) atualizações do HTML (o HTML final abaixo é o último recebido)")
+            if !pendencias.isEmpty {
+                linhas.append("PENDÊNCIAS no fim da espera:")
+                for l in pendencias.split(separator: "\n", omittingEmptySubsequences: true) { linhas.append("  " + l) }
+            }
         }
         linhas.append("")
         linhas.append("HTML FINAL: \(final.utf8.count) bytes (antes: \(html.utf8.count) bytes)")

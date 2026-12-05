@@ -27,6 +27,43 @@ Os relatórios do claude.ai e do chatgpt.com mostram `Itens desenhados: 0` nos d
 
 *Nada disto foi compilado nem rodou no iPhone.* Os testes de JavaScript (`node rodar-tudo.js`) passam; o Swift só foi revisado.
 
+### Rodada 10: o motivo da página de erro do claude.ai, mais compatibilidade e um relatório de "pendências"
+
+O diagnóstico depois da rodada 9b mostrou o claude.ai montando e caindo na página de erro do próprio app ("This page ran into a
+problem"). O relatório novo trouxe a causa: `pedido falhou (resposta grande demais): GET https://claude.ai/i18n/s/pt-BR.json`
+(e o `/i18n/pt-BR.json` de reserva).
+
+- **Limite de resposta subiu de 3 MB para 16 MB** (`maximoBytesResposta`, em `JSRodador.swift`). O arquivo de idioma do
+  claude.ai (pt-BR, a língua do aparelho) passa de 3 MB, então o app ficava sem tradução e mostrava a página de erro. **É a
+  correção mais bem fundamentada desta rodada**, mas o app pode ter outros problemas atrás deste.
+- **Relatório de pendências.** O ChatGPT segue em branco com `Erros: 0` e nenhum pedido falho, então não há erro para ler. Agora
+  o Diagnóstico termina com "PENDÊNCIAS": pedidos de rede sem resposta (método e endereço), módulos que não concluíram (e em que
+  estado) e temporizadores na fila. Se algo ficou esperando para sempre, aparece ali. **Não há correção provada para o
+  ChatGPT nesta rodada**: o que mudou nele (`hidden`, `performance`, `indexedDB`, `navigator.locks`) são os problemas reais que
+  encontrei, não uma prova de que a tela passa a montar.
+- **IndexedDB de verdade, na memória.** `indexedDB` deixou de falhar sempre: bancos, versões e `upgradeneeded`, lojas (chave
+  na linha ou fora, `autoIncrement`), índices (únicos e `multiEntry`), cursores (`next`/`prev`/`unique`, `advance`, `update`,
+  `delete`), `IDBKeyRange`, ordem de chaves da especificação, transações com `complete`/`abort` e desfazer ao abortar, erros
+  com os nomes certos, `databases()`, `deleteDatabase`, `cmp`. Os dados valem só enquanto a página está aberta (nada vai para
+  o disco). 31 testes em `teste_compat2.js`.
+- **Eventos que faltavam:** `ClipboardEvent`, `DragEvent`, `TransitionEvent`, `AnimationEvent`, `ProgressEvent`,
+  `BeforeUnloadEvent`, `PageTransitionEvent`, `CompositionEvent`, `SubmitEvent`, `FormDataEvent`, `CloseEvent`,
+  `MediaQueryListEvent`, `ToggleEvent`, `IDBVersionChangeEvent` e `Touch`.
+- **Elementos:** `tabIndex`, `lang`, `dir`, `inert`, `draggable`, `translate`, `spellcheck`, `contentEditable`,
+  `isContentEditable`, `inputMode`, `enterKeyHint`, `autocapitalize`, `accessKey`, `nonce`, `slot`, `offsetTop`, `offsetLeft`,
+  `outerText`, `scrollIntoViewIfNeeded`, o reflexo ARIA (`ariaLabel`...) e `shadowRoot` valendo `null` (e não `undefined`)
+  quando não há raiz.
+- **Documento:** `document.implementation.createHTMLDocument` (usado por sanitizadores como o DOMPurify e por renderizadores
+  de markdown), `elementsFromPoint`, `caretRangeFromPoint`, `queryCommandSupported`, `designMode`, `fullscreenElement` e afins.
+- **`URL.createObjectURL` / `revokeObjectURL`** (e `fetch` de `blob:`), `navigator.clipboard.read/write`, `ClipboardItem`,
+  `DOMMatrix` 2D, `DOMPoint`, `StaticRange`, `CountQueuingStrategy`, `ByteLengthQueuingStrategy`.
+- **Classes que só aparecem em `instanceof`:** `Storage`, `Performance` e as `Performance*Timing`, `CharacterData`, `Attr`,
+  `ShadowRoot`, `ReadableStreamDefaultReader`, `Clipboard`, `Permissions`, `LockManager` e outras.
+- `abort()` de transação IndexedDB dispara o evento depois (como no navegador), para dar tempo de registrar o `onabort`.
+
+*Nada disto foi compilado nem rodou no iPhone.* `node rodar-tudo.js` passa; os arquivos Swift (`JSRodador.swift`,
+`Diagnostico.swift`) só foram revisados.
+
 ### Rodada 9b: os diagnósticos depois da rodada 9 (0 erros nos dois sites, mas nada na tela)
 
 Com a rodada 9, o erro do `__rx` e o do `c.startTime` sumiram (`Erros: 0` no claude.ai e no ChatGPT). O claude.ai passou a

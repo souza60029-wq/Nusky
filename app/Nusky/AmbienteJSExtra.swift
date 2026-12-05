@@ -998,6 +998,621 @@ extension AmbienteJS {
     try { if (G.AbortSignal) { delete G.AbortSignal.timeout; delete G.AbortSignal.any; } } catch (e) {}
     // O RegExp não é trocado: sem o motor de reserva, um `new RegExp("(?<=a)b")` solto no início do app derruba a página inteira.
   }
+  // ---------- compatibilidade ampliada (rodada 10): o que um navegador tem e o ambiente ainda não tinha ----------
+  (function () {
+    function oculto(o, k, v) { Object.defineProperty(o, k, { value: v, writable: true, configurable: true, enumerable: false }); }
+    function ilegal() { throw new TypeError('Illegal constructor'); }
+    // Classe que só existe para `instanceof` e `typeof` funcionarem: `teste` diz quando um objeto conta como instância.
+    function classeSo(nome, teste) {
+      if (G[nome] !== undefined) return;
+      var C = function () { ilegal(); };
+      Object.defineProperty(C, 'name', { value: nome });
+      if (teste) { try { Object.defineProperty(C, Symbol.hasInstance, { value: function (x) { try { return !!x && teste(x); } catch (e) { return false; } } }); } catch (e) {} }
+      forca(G, nome, C);
+    }
+
+    // ---- eventos ----
+    function subEv(nome, padroes) {
+      if (G[nome] !== undefined || typeof G.Event !== 'function') return;
+      var C = function (t, i) {
+        G.Event.call(this, t, i);
+        for (var k in padroes) if (!(k in this)) this[k] = padroes[k];
+      };
+      C.prototype = Object.create(G.Event.prototype); C.prototype.constructor = C;
+      Object.defineProperty(C, 'name', { value: nome });
+      forca(G, nome, C);
+    }
+    subEv('ClipboardEvent', { clipboardData: null }); subEv('DragEvent', { dataTransfer: null });
+    subEv('TransitionEvent', { propertyName: '', elapsedTime: 0, pseudoElement: '' }); subEv('AnimationEvent', { animationName: '', elapsedTime: 0, pseudoElement: '' });
+    subEv('ProgressEvent', { lengthComputable: false, loaded: 0, total: 0 }); subEv('BeforeUnloadEvent', { returnValue: '' });
+    subEv('PageTransitionEvent', { persisted: false }); subEv('CompositionEvent', { data: '' }); subEv('SubmitEvent', { submitter: null });
+    subEv('FormDataEvent', { formData: null }); subEv('CloseEvent', { wasClean: false, code: 0, reason: '' });
+    subEv('MediaQueryListEvent', { matches: false, media: '' }); subEv('ToggleEvent', { oldState: '', newState: '' });
+    subEv('IDBVersionChangeEvent', { oldVersion: 0, newVersion: null });
+    def(G, 'Touch', function Touch(i) {
+      i = i || {}; this.identifier = i.identifier || 0; this.target = i.target || null;
+      ['clientX', 'clientY', 'screenX', 'screenY', 'pageX', 'pageY', 'radiusX', 'radiusY', 'rotationAngle', 'force'].forEach(function (k) { this[k] = i[k] || 0; }, this);
+    });
+
+    // ---- elementos: propriedades que o navegador reflete dos atributos ----
+    var P = G.Element && G.Element.prototype;
+    if (P) {
+      var propriedade = function (nome, desc) { if (!(nome in P)) Object.defineProperty(P, nome, { get: desc.get, set: desc.set, configurable: true, enumerable: true }); };
+      var texto = function (nome, attr) {
+        propriedade(nome, { get: function () { var v = this.getAttribute(attr); return v === null ? '' : v; }, set: function (v) { this.setAttribute(attr, String(v)); } });
+      };
+      var logico = function (nome, attr) {
+        propriedade(nome, { get: function () { return this.hasAttribute(attr); }, set: function (v) { if (v) this.setAttribute(attr, ''); else this.removeAttribute(attr); } });
+      };
+      texto('lang', 'lang'); texto('dir', 'dir'); texto('accessKey', 'accesskey'); texto('nonce', 'nonce'); texto('slot', 'slot');
+      texto('inputMode', 'inputmode'); texto('enterKeyHint', 'enterkeyhint'); texto('autocapitalize', 'autocapitalize');
+      logico('inert', 'inert');
+      var tag = function (el) { return String(el.tagName || '').toUpperCase(); };
+      propriedade('tabIndex', {
+        get: function () {
+          var v = parseInt(this.getAttribute('tabindex'), 10); if (!isNaN(v)) return v;
+          var t = tag(this); return (/^(BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY|IFRAME)$/.test(t) || ((t === 'A' || t === 'AREA') && this.hasAttribute('href'))) ? 0 : -1;
+        },
+        set: function (v) { this.setAttribute('tabindex', String(Math.trunc(Number(v)) || 0)); }
+      });
+      propriedade('contentEditable', {
+        get: function () { var v = this.getAttribute('contenteditable'); return v === null ? 'inherit' : (v === '' ? 'true' : v.toLowerCase()); },
+        set: function (v) { v = String(v).toLowerCase(); if (v === 'inherit') this.removeAttribute('contenteditable'); else this.setAttribute('contenteditable', v); }
+      });
+      propriedade('isContentEditable', { get: function () {
+        for (var n = this; n && n.getAttribute; n = n.parentNode) { var v = n.getAttribute('contenteditable'); if (v !== null) return v === '' || v.toLowerCase() === 'true' || v.toLowerCase() === 'plaintext-only'; }
+        return false;
+      } });
+      propriedade('draggable', {
+        get: function () { var v = this.getAttribute('draggable'); if (v !== null) return v.toLowerCase() === 'true'; var t = tag(this); return t === 'IMG' || (t === 'A' && this.hasAttribute('href')); },
+        set: function (v) { this.setAttribute('draggable', v ? 'true' : 'false'); }
+      });
+      propriedade('translate', { get: function () { return String(this.getAttribute('translate')).toLowerCase() !== 'no'; }, set: function (v) { this.setAttribute('translate', v ? 'yes' : 'no'); } });
+      propriedade('spellcheck', { get: function () { return String(this.getAttribute('spellcheck')).toLowerCase() !== 'false'; }, set: function (v) { this.setAttribute('spellcheck', v ? 'true' : 'false'); } });
+      propriedade('offsetTop', { get: function () { return 0; } }); propriedade('offsetLeft', { get: function () { return 0; } });
+      propriedade('outerText', { get: function () { return this.innerText; }, set: function (v) { this.textContent = String(v); } });
+      if (!P.scrollIntoViewIfNeeded) forca(P, 'scrollIntoViewIfNeeded', function () { if (typeof this.scrollIntoView === 'function') this.scrollIntoView(); });
+      if (!P.scroll) forca(P, 'scroll', function () { if (typeof this.scrollTo === 'function') this.scrollTo.apply(this, arguments); });
+      // shadowRoot: null (e não undefined) enquanto não há raiz aberta; o attachShadow grava o valor próprio.
+      if (!Object.prototype.hasOwnProperty.call(P, 'shadowRoot')) Object.defineProperty(P, 'shadowRoot', { configurable: true, enumerable: true, get: function () { return null; }, set: function (v) { Object.defineProperty(this, 'shadowRoot', { value: v, writable: true, configurable: true, enumerable: true }); } });
+      // Reflexo ARIA (ariaLabel, ariaHidden...): null enquanto o atributo não existe.
+      ['ariaLabel', 'ariaHidden', 'ariaExpanded', 'ariaChecked', 'ariaSelected', 'ariaDisabled', 'ariaPressed', 'ariaLive', 'ariaBusy', 'ariaCurrent', 'ariaHasPopup', 'ariaModal', 'ariaDescription', 'ariaPlaceholder', 'ariaRoleDescription', 'ariaOrientation', 'ariaValueNow', 'ariaValueText', 'ariaValueMin', 'ariaValueMax', 'ariaRequired', 'ariaReadOnly', 'ariaInvalid', 'ariaMultiSelectable', 'ariaAtomic', 'ariaRelevant', 'ariaKeyShortcuts', 'ariaAutoComplete', 'ariaLevel', 'ariaSetSize', 'ariaPosInSet', 'ariaColCount', 'ariaRowCount', 'ariaColIndex', 'ariaRowIndex', 'ariaSort', 'ariaOrientation'].forEach(function (n) {
+        var attr = 'aria-' + n.slice(4).toLowerCase();
+        propriedade(n, { get: function () { var v = this.getAttribute(attr); return v === null ? null : v; }, set: function (v) { if (v === null || v === undefined) this.removeAttribute(attr); else this.setAttribute(attr, String(v)); } });
+      });
+    }
+
+    // ---- documento ----
+    var doc = G.document;
+    if (doc) {
+      if (doc.implementation === undefined) {
+        var novoDoc = function (titulo) {
+          var d = new G.DOMParser().parseFromString('<!DOCTYPE html><html><head><title></title></head><body></body></html>', 'text/html');
+          if (titulo !== undefined) { try { d.title = String(titulo); } catch (e) {} }
+          return d;
+        };
+        var impl = { createHTMLDocument: novoDoc, createDocument: function () { return novoDoc(); }, hasFeature: function () { return true; },
+          createDocumentType: function (n, p, s) { return { nodeType: 10, nodeName: String(n), name: String(n), publicId: String(p || ''), systemId: String(s || '') }; } };
+        forca(G, 'DOMImplementation', function DOMImplementation() { ilegal(); });
+        try { Object.defineProperty(G.DOMImplementation, Symbol.hasInstance, { value: function (x) { return x === impl; } }); } catch (e) {}
+        try { Object.defineProperty(doc, 'implementation', { value: impl, configurable: true }); } catch (e) {}
+      }
+      def(doc, 'designMode', 'off'); def(doc, 'dir', ''); def(doc, 'lastModified', '');
+      def(doc, 'fullscreenElement', null); def(doc, 'webkitFullscreenElement', null); def(doc, 'pictureInPictureElement', null);
+      def(doc, 'exitFullscreen', function () { return Promise.resolve(); });
+      def(doc, 'elementsFromPoint', function (x, y) { var e = typeof doc.elementFromPoint === 'function' ? doc.elementFromPoint(x, y) : null; return e ? [e] : []; });
+      def(doc, 'caretRangeFromPoint', function () { return null; }); def(doc, 'caretPositionFromPoint', function () { return null; });
+      def(doc, 'queryCommandSupported', function () { return false; }); def(doc, 'queryCommandEnabled', function () { return false; });
+      def(doc, 'hasStorageAccess', function () { return Promise.resolve(true); }); def(doc, 'requestStorageAccess', function () { return Promise.resolve(); });
+    }
+
+    // ---- classes que só aparecem em instanceof ----
+    var armaz = function (x) { return x === G.localStorage || x === G.sessionStorage; };
+    classeSo('Storage', armaz);
+    classeSo('Performance', function (x) { return x === G.performance; });
+    classeSo('PerformanceEntry', function (x) { return typeof x.entryType === 'string' && typeof x.startTime === 'number'; });
+    classeSo('PerformanceMark', function (x) { return x.entryType === 'mark'; });
+    classeSo('PerformanceMeasure', function (x) { return x.entryType === 'measure'; });
+    classeSo('PerformanceNavigationTiming', function (x) { return x.entryType === 'navigation'; });
+    classeSo('PerformancePaintTiming', function (x) { return x.entryType === 'paint'; });
+    classeSo('PerformanceResourceTiming', function (x) { return x.entryType === 'resource'; });
+    classeSo('CharacterData', function (x) { return x.nodeType === 3 || x.nodeType === 4 || x.nodeType === 7 || x.nodeType === 8; });
+    classeSo('Attr', function (x) { return x.nodeType === 2; });
+    classeSo('NamedNodeMap', function () { return false; });
+    classeSo('ShadowRoot', function (x) { return x.__host !== undefined && x.nodeType === 11; });
+    classeSo('FileList', function (x) { return Object.prototype.toString.call(x) === '[object FileList]'; });
+    classeSo('ReadableStreamDefaultReader', function (x) { return typeof x.read === 'function' && typeof x.releaseLock === 'function' && typeof x.cancel === 'function' && !('write' in x); });
+    classeSo('WritableStreamDefaultWriter', function (x) { return typeof x.write === 'function' && typeof x.releaseLock === 'function'; });
+    classeSo('Clipboard', function (x) { return x === G.navigator.clipboard; });
+    classeSo('Permissions', function (x) { return x === G.navigator.permissions; });
+    classeSo('Geolocation', function (x) { return x === G.navigator.geolocation; });
+    classeSo('LockManager', function (x) { return x === G.navigator.locks; });
+    classeSo('StyleSheet', function (x) { return G.CSSStyleSheet && x instanceof G.CSSStyleSheet; });
+    ['CSSRule', 'CSSStyleRule', 'CSSMediaRule', 'CSSKeyframesRule', 'CSSRuleList', 'StyleSheetList', 'NodeIterator', 'AbstractRange', 'ServiceWorker', 'ServiceWorkerRegistration', 'SharedWorker', 'PermissionStatus', 'ScreenOrientation', 'Lock'].forEach(function (n) { classeSo(n, null); });
+    def(G, 'StaticRange', function StaticRange(i) { i = i || {}; this.startContainer = i.startContainer; this.startOffset = i.startOffset | 0; this.endContainer = i.endContainer; this.endOffset = i.endOffset | 0; this.collapsed = this.startContainer === this.endContainer && this.startOffset === this.endOffset; });
+    def(G, 'DOMPoint', function DOMPoint(x, y, z, w) { this.x = +x || 0; this.y = +y || 0; this.z = +z || 0; this.w = w === undefined ? 1 : +w; });
+    def(G, 'CountQueuingStrategy', function CountQueuingStrategy(o) { this.highWaterMark = o && o.highWaterMark !== undefined ? +o.highWaterMark : 1; });
+    def(G, 'ByteLengthQueuingStrategy', function ByteLengthQueuingStrategy(o) { this.highWaterMark = o && o.highWaterMark !== undefined ? +o.highWaterMark : 1; });
+    if (G.CountQueuingStrategy) G.CountQueuingStrategy.prototype.size = function () { return 1; };
+    if (G.ByteLengthQueuingStrategy) G.ByteLengthQueuingStrategy.prototype.size = function (c) { return c && c.byteLength; };
+    // DOMMatrix só com as seis posições 2D: lê "matrix(a,b,c,d,e,f)" e "none"; translate/scale/multiply devolvem outra matriz.
+    if (G.DOMMatrix === undefined) {
+      var M = function DOMMatrix(init) {
+        var v = [1, 0, 0, 1, 0, 0];
+        if (typeof init === 'string') { var m = /^matrix\(([^)]*)\)$/.exec(init.trim()); if (m) { var n = m[1].split(',').map(Number); if (n.length === 6 && n.every(isFinite)) v = n; } }
+        else if (Array.isArray(init) && init.length === 6) v = init.map(Number);
+        var s = this; ['a', 'b', 'c', 'd', 'e', 'f'].forEach(function (k, i) { s[k] = v[i]; });
+      };
+      var alias = { m11: 'a', m12: 'b', m21: 'c', m22: 'd', m41: 'e', m42: 'f' };
+      Object.keys(alias).forEach(function (k) { Object.defineProperty(M.prototype, k, { get: function () { return this[alias[k]]; }, set: function (x) { this[alias[k]] = x; } }); });
+      Object.defineProperty(M.prototype, 'is2D', { get: function () { return true; } });
+      Object.defineProperty(M.prototype, 'isIdentity', { get: function () { return this.a === 1 && this.b === 0 && this.c === 0 && this.d === 1 && this.e === 0 && this.f === 0; } });
+      M.prototype.multiply = function (o) { return new M([this.a * o.a + this.c * o.b, this.b * o.a + this.d * o.b, this.a * o.c + this.c * o.d, this.b * o.c + this.d * o.d, this.a * o.e + this.c * o.f + this.e, this.b * o.e + this.d * o.f + this.f]); };
+      M.prototype.translate = function (x, y) { return this.multiply(new M([1, 0, 0, 1, +x || 0, +y || 0])); };
+      M.prototype.scale = function (x, y) { return this.multiply(new M([+x, 0, 0, y === undefined ? +x : +y, 0, 0])); };
+      M.prototype.toString = function () { return 'matrix(' + [this.a, this.b, this.c, this.d, this.e, this.f].join(', ') + ')'; };
+      forca(G, 'DOMMatrix', M); def(G, 'WebKitCSSMatrix', M);
+    }
+
+    // ---- URL.createObjectURL (e fetch de blob:) ----
+    var blobs = Object.create(null), nBlob = 0;
+    if (G.URL && typeof G.URL.createObjectURL !== 'function') {
+      forca(G.URL, 'createObjectURL', function (b) { var u = 'blob:' + ((G.location && G.location.origin) || 'null') + '/nusky-' + (++nBlob).toString(16); blobs[u] = b; return u; });
+      forca(G.URL, 'revokeObjectURL', function (u) { delete blobs[String(u)]; });
+      var fetchBase = G.fetch;
+      if (typeof fetchBase === 'function' && typeof G.Response === 'function') {
+        forca(G, 'fetch', function (entrada) {
+          var u = typeof entrada === 'string' ? entrada : (entrada && entrada.url) || String(entrada);
+          if (/^blob:/i.test(u)) { var b = blobs[u]; return b ? Promise.resolve(new G.Response(b)) : Promise.reject(new TypeError('Load failed')); }
+          return fetchBase.apply(this, arguments);
+        });
+      }
+    }
+
+    // ---- navigator: Clipboard completo (read/write) ----
+    var nv = G.navigator;
+    if (nv && nv.clipboard) {
+      if (typeof nv.clipboard.read !== 'function') nv.clipboard.read = function () { return Promise.resolve([]); };
+      if (typeof nv.clipboard.write !== 'function') nv.clipboard.write = function () { return Promise.resolve(); };
+    }
+    def(G, 'ClipboardItem', function ClipboardItem(itens) {
+      var self = this; this.__itens = itens || {}; this.presentationStyle = 'unspecified';
+      Object.defineProperty(this, 'types', { get: function () { return Object.keys(self.__itens); } });
+    });
+    if (G.ClipboardItem) G.ClipboardItem.prototype.getType = function (t) { var v = this.__itens[t]; return v === undefined ? Promise.reject(erroDom('The type was not found', 'NotFoundError')) : Promise.resolve(v); };
+  })();
+
+  // ---------- IndexedDB na memória (rodada 10) ----------
+  // Bancos, lojas, índices, cursores e transações de verdade, mas só enquanto a página está aberta (nada vai para o disco).
+  // Antes, indexedDB.open() sempre falhava e cada site precisava cair no plano B.
+  (function () {
+    function oculto(o, k, v) { Object.defineProperty(o, k, { value: v, writable: true, configurable: true, enumerable: false }); }
+    function ex(msg, nome) { return erroDom(msg, nome); }
+    var ET = G.EventTarget && G.EventTarget.prototype;
+    if (!ET || typeof G.Event !== 'function') return;
+    var bancos = Object.create(null);
+
+    // ---- chaves ----
+    function bytes(x) { return x instanceof ArrayBuffer ? new Uint8Array(x) : new Uint8Array(x.buffer, x.byteOffset, x.byteLength); }
+    function tipoK(x) {
+      if (typeof x === 'number') return isNaN(x) ? 0 : 1;
+      if (x instanceof Date) return isNaN(x.getTime()) ? 0 : 2;
+      if (typeof x === 'string') return 3;
+      if (x instanceof ArrayBuffer || ArrayBuffer.isView(x)) return 4;
+      if (Array.isArray(x)) { for (var i = 0; i < x.length; i++) if (!tipoK(x[i])) return 0; return 5; }
+      return 0;
+    }
+    function cmpK(a, b) {
+      var ta = tipoK(a), tb = tipoK(b);
+      if (ta !== tb) return ta < tb ? -1 : 1;
+      var i;
+      if (ta === 2) { a = a.getTime(); b = b.getTime(); }
+      if (ta === 1 || ta === 2 || ta === 3) return a < b ? -1 : a > b ? 1 : 0;
+      if (ta === 4) { var x = bytes(a), y = bytes(b), n = Math.min(x.length, y.length); for (i = 0; i < n; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1; return x.length < y.length ? -1 : x.length > y.length ? 1 : 0; }
+      if (ta === 5) { var m = Math.min(a.length, b.length); for (i = 0; i < m; i++) { var c = cmpK(a[i], b[i]); if (c) return c; } return a.length < b.length ? -1 : a.length > b.length ? 1 : 0; }
+      return 0;
+    }
+    function busca(reg, k) {
+      var lo = 0, hi = reg.length - 1;
+      while (lo <= hi) { var m = (lo + hi) >> 1, c = cmpK(reg[m].k, k); if (c < 0) lo = m + 1; else if (c > 0) hi = m - 1; else return m; }
+      return -(lo + 1);
+    }
+    function caminho(valor, kp) {
+      if (Array.isArray(kp)) { var r = []; for (var i = 0; i < kp.length; i++) { var x = caminho(valor, kp[i]); if (x === undefined) return undefined; r.push(x); } return r; }
+      if (kp === '') return valor;
+      var ps = String(kp).split('.'), cur = valor;
+      for (var j = 0; j < ps.length; j++) {
+        if (cur === null || cur === undefined) return undefined;
+        if (typeof cur === 'string' && ps[j] === 'length') { cur = cur.length; continue; }
+        if (typeof cur !== 'object' && typeof cur !== 'function') return undefined;
+        if (!(ps[j] in cur)) return undefined;
+        cur = cur[ps[j]];
+      }
+      return cur;
+    }
+    function gravarCaminho(valor, kp, chave) {
+      var ps = String(kp).split('.'), cur = valor;
+      for (var i = 0; i < ps.length - 1; i++) { if (cur[ps[i]] === null || typeof cur[ps[i]] !== 'object') cur[ps[i]] = {}; cur = cur[ps[i]]; }
+      cur[ps[ps.length - 1]] = chave;
+    }
+    function caminhoValido(kp) {
+      if (Array.isArray(kp)) return kp.length > 0 && kp.every(function (p) { return typeof p === 'string' && caminhoValido(p); });
+      return typeof kp === 'string' && (kp === '' || /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/.test(kp));
+    }
+    function clonar(v) { try { return G.structuredClone(v); } catch (e) { throw ex('The object could not be cloned.', 'DataCloneError'); } }
+
+    // ---- faixas ----
+    function IDBKeyRange() { throw new TypeError('Illegal constructor'); }
+    function faixaNova(lo, up, lo_a, up_a) { var f = Object.create(IDBKeyRange.prototype); f.lower = lo; f.upper = up; f.lowerOpen = !!lo_a; f.upperOpen = !!up_a; return f; }
+    function chaveOuErro(v) { if (!tipoK(v)) throw ex('The parameter is not a valid key.', 'DataError'); return v; }
+    IDBKeyRange.only = function (v) { chaveOuErro(v); return faixaNova(v, v, false, false); };
+    IDBKeyRange.lowerBound = function (v, a) { chaveOuErro(v); return faixaNova(v, undefined, a, true); };
+    IDBKeyRange.upperBound = function (v, a) { chaveOuErro(v); return faixaNova(undefined, v, true, a); };
+    IDBKeyRange.bound = function (lo, up, lo_a, up_a) {
+      chaveOuErro(lo); chaveOuErro(up);
+      var c = cmpK(lo, up); if (c > 0 || (c === 0 && (lo_a || up_a))) throw ex('The lower key is greater than the upper key.', 'DataError');
+      return faixaNova(lo, up, lo_a, up_a);
+    };
+    function inclui(f, k) {
+      if (f.lower !== undefined) { var c = cmpK(k, f.lower); if (c < 0 || (c === 0 && f.lowerOpen)) return false; }
+      if (f.upper !== undefined) { var d = cmpK(k, f.upper); if (d > 0 || (d === 0 && f.upperOpen)) return false; }
+      return true;
+    }
+    IDBKeyRange.prototype.includes = function (k) { chaveOuErro(k); return inclui(this, k); };
+    function consulta(q) {
+      if (q === undefined || q === null) return null;
+      if (q instanceof IDBKeyRange) return q;
+      chaveOuErro(q); return faixaNova(q, q, false, false);
+    }
+    function lista(a) {
+      var l = a.slice().sort();
+      Object.defineProperty(l, 'contains', { value: function (n) { return this.indexOf(String(n)) >= 0; } });
+      Object.defineProperty(l, 'item', { value: function (i) { return i >= 0 && i < this.length ? this[i] : null; } });
+      return l;
+    }
+
+    // ---- eventos e pedidos ----
+    function emitir(alvo, tipo, bolha, cancelavel, extra) {
+      var e = new G.Event(tipo, { bubbles: bolha, cancelable: cancelavel });
+      if (extra) for (var k in extra) e[k] = extra[k];
+      try { alvo.dispatchEvent(e); } catch (x) {}
+      return e;
+    }
+    function classe(nome, pai) {
+      var C = function () { throw new TypeError('Illegal constructor'); };
+      C.prototype = Object.create(pai || ET); C.prototype.constructor = C;
+      Object.defineProperty(C, 'name', { value: nome });
+      return C;
+    }
+    var IDBRequest = classe('IDBRequest'), IDBOpenDBRequest = classe('IDBOpenDBRequest', IDBRequest.prototype),
+      IDBTransaction = classe('IDBTransaction'), IDBDatabase = classe('IDBDatabase'), IDBFactory = classe('IDBFactory', Object.prototype),
+      IDBObjectStore = classe('IDBObjectStore', Object.prototype), IDBIndex = classe('IDBIndex', Object.prototype),
+      IDBCursor = classe('IDBCursor', Object.prototype), IDBCursorWithValue = classe('IDBCursorWithValue', IDBCursor.prototype);
+    function novoReq(fonte, tx, proto) {
+      var r = Object.create(proto || IDBRequest.prototype);
+      r.result = undefined; r.error = null; r.source = fonte || null; r.transaction = tx || null; r.readyState = 'pending'; r.onsuccess = null; r.onerror = null;
+      oculto(r, 'parentNode', tx || null);
+      return r;
+    }
+
+    // ---- transações ----
+    function novaTx(db, nomes, modo) {
+      var t = Object.create(IDBTransaction.prototype);
+      t.db = db; t.mode = modo; t.error = null; t.durability = 'default'; t.oncomplete = null; t.onerror = null; t.onabort = null;
+      oculto(t, 'parentNode', db); oculto(t, '__nomes', nomes); oculto(t, '__fila', []); oculto(t, '__fim', false); oculto(t, '__agendado', false);
+      oculto(t, '__lojas', Object.create(null)); oculto(t, '__desfazer', []); oculto(t, '__aoCompletar', null); oculto(t, '__aoAbortar', null);
+      Object.defineProperty(t, 'objectStoreNames', { get: function () { return lista(t.__nomes); }, enumerable: true });
+      tick(t);
+      return t;
+    }
+    function tick(t) { if (t.__agendado) return; t.__agendado = true; depois(function () { t.__agendado = false; passo(t); }); }
+    function ativa(t) { if (t.__fim) throw ex('The transaction has finished.', 'TransactionInactiveError'); }
+    function enfileirar(t, req, fn) { t.__fila.push({ req: req, fn: fn }); tick(t); return req; }
+    function passo(t) {
+      if (t.__fim) return;
+      var op = t.__fila.shift();
+      if (!op) { t.__fim = true; emitir(t, 'complete', false, false); if (t.__aoCompletar) t.__aoCompletar(); return; }
+      var res, falha = null;
+      try { res = op.fn(); } catch (e) { falha = e; }
+      var req = op.req; req.readyState = 'done';
+      if (falha) {
+        req.result = undefined; req.error = falha;
+        var ev = emitir(req, 'error', true, true);
+        if (!ev.defaultPrevented) { abortar(t, falha); return; }
+      } else { req.result = res; req.error = null; emitir(req, 'success', false, false); }
+      tick(t);
+    }
+    function abortar(t, erro) {
+      if (t.__fim) return;
+      t.__fim = true; t.error = erro || null;
+      for (var i = t.__desfazer.length - 1; i >= 0; i--) { try { t.__desfazer[i](); } catch (e) {} }
+      var pend = t.__fila; t.__fila = [];
+      // Os eventos saem depois, como no navegador: assim quem chama abort() ainda consegue registrar o onabort.
+      depois(function () {
+        pend.forEach(function (op) { op.req.readyState = 'done'; op.req.error = ex('The transaction was aborted, so the request cannot be fulfilled.', 'AbortError'); emitir(op.req, 'error', true, false); });
+        emitir(t, 'abort', true, false);
+        if (t.__aoAbortar) t.__aoAbortar();
+      });
+    }
+    IDBTransaction.prototype.objectStore = function (n) {
+      if (this.__fim) throw ex('The transaction has finished.', 'InvalidStateError');
+      n = String(n); if (this.__nomes.indexOf(n) < 0 || !this.db.__banco.lojas[n]) throw ex('The specified object store was not found.', 'NotFoundError');
+      return this.__lojas[n] || (this.__lojas[n] = lojaApi(this.db.__banco.lojas[n], this));
+    };
+    IDBTransaction.prototype.abort = function () { if (this.__fim) throw ex('The transaction has already been completed or aborted.', 'InvalidStateError'); abortar(this, null); };
+    IDBTransaction.prototype.commit = function () { if (this.__fim) throw ex('The transaction has already been completed or aborted.', 'InvalidStateError'); };
+
+    // ---- índices ----
+    function chavesIdx(ind, v) {
+      var ik = caminho(v, ind.keyPath);
+      if (ik === undefined) return [];
+      if (ind.multiEntry && Array.isArray(ik)) {
+        var out = [];
+        ik.forEach(function (k) { if (tipoK(k) && !out.some(function (o) { return cmpK(o, k) === 0; })) out.push(k); });
+        return out;
+      }
+      return tipoK(ik) ? [ik] : [];
+    }
+    function entradasIdx(ind) {
+      var out = [];
+      ind.loja.registros.forEach(function (r) { chavesIdx(ind, r.v).forEach(function (ik) { out.push({ k: ik, pk: r.k, v: r.v }); }); });
+      out.sort(function (a, b) { return cmpK(a.k, b.k) || cmpK(a.pk, b.pk); });
+      return out;
+    }
+    function verificarUnicos(l, pk, valor) {
+      l.ordemInd.forEach(function (nome) {
+        var ind = l.indices[nome]; if (!ind.unique) return;
+        var novas = chavesIdx(ind, valor); if (!novas.length) return;
+        l.registros.forEach(function (r) {
+          if (cmpK(r.k, pk) === 0) return;
+          chavesIdx(ind, r.v).forEach(function (ik) { if (novas.some(function (n) { return cmpK(n, ik) === 0; })) throw ex('Unable to add key to index \'' + nome + '\': at least one key does not satisfy the uniqueness requirements.', 'ConstraintError'); });
+        });
+      });
+    }
+
+    // ---- lojas ----
+    function lojaApi(l, tx) {
+      var s = Object.create(IDBObjectStore.prototype);
+      s.name = l.nome; s.keyPath = l.keyPath; s.autoIncrement = l.autoIncrement; s.transaction = tx;
+      oculto(s, '__l', l); oculto(s, '__ind', Object.create(null));
+      Object.defineProperty(s, 'indexNames', { get: function () { return lista(l.ordemInd); }, enumerable: true });
+      return s;
+    }
+    function lerArg(args, n, nome) { if (args.length < n) throw new TypeError("Failed to execute '" + nome + "' on 'IDBObjectStore': " + n + " argument" + (n > 1 ? 's' : '') + " required, but only " + args.length + " present."); }
+    function escrita(s) { ativa(s.transaction); if (s.transaction.mode === 'readonly') throw ex('The transaction is read-only.', 'ReadOnlyError'); }
+    function gravar(s, v, k, soNovo, interno) {
+      escrita(s);
+      var l = s.__l, tx = s.transaction;
+      if (!interno) {
+        if (l.keyPath !== null && k !== undefined) throw ex('The object store uses in-line keys and the key parameter was provided.', 'DataError');
+        if (l.keyPath === null && k === undefined && !l.autoIncrement) throw ex('The object store uses out-of-line keys and has no key generator and the key parameter was not provided.', 'DataError');
+        if (k !== undefined) chaveOuErro(k);
+      }
+      var copia = clonar(v), chave = k;
+      if (l.keyPath !== null) {
+        if (interno) gravarCaminho(copia, l.keyPath, k);
+        else {
+          var kk = caminho(copia, l.keyPath);
+          if (kk !== undefined) { if (!tipoK(kk)) throw ex('Evaluating the object store\'s key path yielded a value that is not a valid key.', 'DataError'); chave = kk; }
+          else if (!l.autoIncrement) throw ex('Evaluating the object store\'s key path did not yield a value.', 'DataError');
+        }
+      }
+      return enfileirar(tx, novoReq(s, tx), function () {
+        var ch = chave;
+        if (ch === undefined) { ch = l.prox++; if (l.keyPath !== null) gravarCaminho(copia, l.keyPath, ch); }
+        else if (typeof ch === 'number' && l.autoIncrement && ch >= l.prox) l.prox = Math.floor(ch) + 1;
+        var i = busca(l.registros, ch);
+        if (i >= 0 && soNovo) throw ex('Unable to add key to index: a record with that key already exists.', 'ConstraintError');
+        verificarUnicos(l, ch, copia);
+        var antigo = i >= 0 ? l.registros[i] : null;
+        if (i >= 0) l.registros[i] = { k: ch, v: copia }; else l.registros.splice(-i - 1, 0, { k: ch, v: copia });
+        tx.__desfazer.push(function () { var j = busca(l.registros, ch); if (antigo) { if (j >= 0) l.registros[j] = antigo; } else if (j >= 0) l.registros.splice(j, 1); });
+        return ch;
+      });
+    }
+    function leitura(s, args, nome, fn) {
+      lerArg(args, 1, nome); ativa(s.transaction);
+      var f = consulta(args[0]); if (f === null && (nome === 'get' || nome === 'getKey' || nome === 'delete')) throw ex('The parameter is not a valid key.', 'DataError');
+      return enfileirar(s.transaction, novoReq(s, s.transaction), function () { return fn(f); });
+    }
+    function dosRegistros(l, f) { return f ? l.registros.filter(function (r) { return inclui(f, r.k); }) : l.registros; }
+    IDBObjectStore.prototype.add = function (v, k) { lerArg(arguments, 1, 'add'); return gravar(this, v, k, true); };
+    IDBObjectStore.prototype.put = function (v, k) { lerArg(arguments, 1, 'put'); return gravar(this, v, k, false); };
+    IDBObjectStore.prototype.get = function () { var l = this.__l; return leitura(this, arguments, 'get', function (f) { var r = dosRegistros(l, f)[0]; return r ? clonar(r.v) : undefined; }); };
+    IDBObjectStore.prototype.getKey = function () { var l = this.__l; return leitura(this, arguments, 'getKey', function (f) { var r = dosRegistros(l, f)[0]; return r ? r.k : undefined; }); };
+    function todos(s, q, n, comValor) {
+      ativa(s.transaction); var f = consulta(q), l = s.__l, max = n === undefined || n === null || n === 0 ? Infinity : n >>> 0;
+      return enfileirar(s.transaction, novoReq(s, s.transaction), function () { return dosRegistros(l, f).slice(0, max).map(function (r) { return comValor ? clonar(r.v) : r.k; }); });
+    }
+    IDBObjectStore.prototype.getAll = function (q, n) { return todos(this, q, n, true); };
+    IDBObjectStore.prototype.getAllKeys = function (q, n) { return todos(this, q, n, false); };
+    IDBObjectStore.prototype.count = function (q) { ativa(this.transaction); var f = consulta(q), l = this.__l; return enfileirar(this.transaction, novoReq(this, this.transaction), function () { return dosRegistros(l, f).length; }); };
+    IDBObjectStore.prototype.delete = function () {
+      escrita(this); var l = this.__l, tx = this.transaction;
+      return leitura(this, arguments, 'delete', function (f) {
+        var tira = dosRegistros(l, f).slice(), todosReg = l.registros.slice();
+        l.registros = l.registros.filter(function (r) { return tira.indexOf(r) < 0; });
+        tx.__desfazer.push(function () { l.registros = todosReg; });
+        return undefined;
+      });
+    };
+    IDBObjectStore.prototype.clear = function () {
+      escrita(this); var l = this.__l, tx = this.transaction;
+      return enfileirar(tx, novoReq(this, tx), function () { var antes = l.registros; l.registros = []; tx.__desfazer.push(function () { l.registros = antes; }); return undefined; });
+    };
+    IDBObjectStore.prototype.index = function (n) {
+      ativa(this.transaction); n = String(n); var ind = this.__l.indices[n];
+      if (!ind) throw ex('The specified index was not found.', 'NotFoundError');
+      return this.__ind[n] || (this.__ind[n] = indiceApi(ind, this));
+    };
+    IDBObjectStore.prototype.createIndex = function (n, kp, opc) {
+      var vt = this.transaction; if (vt.mode !== 'versionchange' || vt.__fim) throw ex('The database is not running a version change transaction.', 'InvalidStateError');
+      n = String(n); var l = this.__l; opc = opc || {};
+      if (l.indices[n]) throw ex('An index with the specified name already exists.', 'ConstraintError');
+      if (!caminhoValido(kp)) throw ex('The keyPath argument contains an invalid key path.', 'SyntaxError');
+      if (Array.isArray(kp) && opc.multiEntry) throw ex('The keyPath argument was an array and the multiEntry option is true.', 'InvalidAccessError');
+      l.indices[n] = { nome: n, keyPath: kp, unique: !!opc.unique, multiEntry: !!opc.multiEntry, loja: l }; l.ordemInd.push(n);
+      vt.__desfazer.push(function () { delete l.indices[n]; l.ordemInd.splice(l.ordemInd.indexOf(n), 1); });
+      return this.index(n);
+    };
+    IDBObjectStore.prototype.deleteIndex = function (n) {
+      var vt = this.transaction; if (vt.mode !== 'versionchange' || vt.__fim) throw ex('The database is not running a version change transaction.', 'InvalidStateError');
+      n = String(n); var l = this.__l, ind = l.indices[n]; if (!ind) throw ex('The specified index was not found.', 'NotFoundError');
+      delete l.indices[n]; l.ordemInd.splice(l.ordemInd.indexOf(n), 1); delete this.__ind[n];
+      vt.__desfazer.push(function () { l.indices[n] = ind; l.ordemInd.push(n); });
+    };
+
+    // ---- índices (API) ----
+    function indiceApi(ind, sApi) {
+      var x = Object.create(IDBIndex.prototype);
+      x.name = ind.nome; x.keyPath = ind.keyPath; x.unique = ind.unique; x.multiEntry = ind.multiEntry; x.objectStore = sApi;
+      oculto(x, '__i', ind); return x;
+    }
+    function dosIdx(ind, f) { var e = entradasIdx(ind); return f ? e.filter(function (r) { return inclui(f, r.k); }) : e; }
+    IDBIndex.prototype.get = function () { var ind = this.__i; return leitura(this.objectStore, arguments, 'get', function (f) { var r = dosIdx(ind, f)[0]; return r ? clonar(r.v) : undefined; }); };
+    IDBIndex.prototype.getKey = function () { var ind = this.__i; return leitura(this.objectStore, arguments, 'getKey', function (f) { var r = dosIdx(ind, f)[0]; return r ? r.pk : undefined; }); };
+    function todosIdx(x, q, n, comValor) {
+      var s = x.objectStore; ativa(s.transaction); var f = consulta(q), ind = x.__i, max = n === undefined || n === null || n === 0 ? Infinity : n >>> 0;
+      return enfileirar(s.transaction, novoReq(x, s.transaction), function () { return dosIdx(ind, f).slice(0, max).map(function (r) { return comValor ? clonar(r.v) : r.pk; }); });
+    }
+    IDBIndex.prototype.getAll = function (q, n) { return todosIdx(this, q, n, true); };
+    IDBIndex.prototype.getAllKeys = function (q, n) { return todosIdx(this, q, n, false); };
+    IDBIndex.prototype.count = function (q) { var s = this.objectStore; ativa(s.transaction); var f = consulta(q), ind = this.__i; return enfileirar(s.transaction, novoReq(this, s.transaction), function () { return dosIdx(ind, f).length; }); };
+
+    // ---- cursores ----
+    function abrirCursor(fonte, tx, f, dir, soChaves, itens, ehIdx) {
+      dir = dir === undefined ? 'next' : String(dir);
+      if (['next', 'nextunique', 'prev', 'prevunique'].indexOf(dir) < 0) throw new TypeError("The provided value '" + dir + "' is not a valid enum value of type IDBCursorDirection.");
+      ativa(tx);
+      var req = novoReq(fonte, tx), l = ehIdx ? fonte.__i.loja : fonte.__l;
+      return enfileirar(tx, req, function () {
+        var lst = itens(f), unico = dir.indexOf('unique') >= 0, atras = dir.indexOf('prev') === 0;
+        if (unico) lst = lst.filter(function (e, i) { return i === 0 || cmpK(e.k, lst[i - 1].k) !== 0; });
+        if (atras) lst = lst.slice().reverse();
+        var c = Object.create(soChaves ? IDBCursor.prototype : IDBCursorWithValue.prototype);
+        c.source = fonte; c.direction = dir; c.key = undefined; c.primaryKey = undefined; if (!soChaves) c.value = undefined; c.request = req;
+        oculto(c, '__lst', lst); oculto(c, '__i', -1); oculto(c, '__ok', false); oculto(c, '__tx', tx); oculto(c, '__l', l); oculto(c, '__atras', atras); oculto(c, '__soChaves', soChaves); oculto(c, '__ehIdx', ehIdx);
+        return mover(c, 1, undefined, undefined);
+      });
+    }
+    function mover(c, passos, ate, ateP) {
+      var lst = c.__lst, i = c.__i;
+      for (;;) {
+        i++;
+        if (i >= lst.length) { c.__i = lst.length; c.__ok = false; return null; }
+        var e = lst[i], rec = null;
+        var j = busca(c.__l.registros, e.pk); if (j < 0) continue; rec = c.__l.registros[j];
+        if (ate !== undefined) { var cm = cmpK(e.k, ate); if (c.__atras ? cm > 0 : cm < 0) continue; if (ateP !== undefined) { var cp = cmpK(e.pk, ateP); if (cm === 0 && (c.__atras ? cp > 0 : cp < 0)) continue; } }
+        if (--passos > 0) continue;
+        c.__i = i; c.__ok = true; c.key = e.k; c.primaryKey = e.pk; if (!c.__soChaves) c.value = clonar(rec.v);
+        return c;
+      }
+    }
+    function seguir(c, passos, ate, ateP) {
+      ativa(c.__tx); if (!c.__ok) throw ex('The cursor is being iterated or has iterated past its end.', 'InvalidStateError');
+      c.__ok = false; c.request.readyState = 'pending';
+      enfileirar(c.__tx, c.request, function () { return mover(c, passos, ate, ateP); });
+    }
+    IDBCursor.prototype.continue = function (k) {
+      if (k !== undefined) { chaveOuErro(k); var c = cmpK(k, this.key); if (this.__atras ? c >= 0 : c <= 0) throw ex('The parameter is less than or equal to this cursor\'s position.', 'DataError'); }
+      seguir(this, 1, k, undefined);
+    };
+    IDBCursor.prototype.continuePrimaryKey = function (k, p) { chaveOuErro(k); chaveOuErro(p); seguir(this, 1, k, p); };
+    IDBCursor.prototype.advance = function (n) { n = n >>> 0; if (!n) throw new TypeError("Failed to execute 'advance' on 'IDBCursor': A count argument with value 0 (zero) was supplied, must be greater than 0."); seguir(this, n, undefined, undefined); };
+    function lojaDoCursor(c) { return c.__ehIdx ? c.source.objectStore : c.source; }
+    IDBCursor.prototype.update = function (v) {
+      var tx = this.__tx; ativa(tx); if (tx.mode === 'readonly') throw ex('The transaction is read-only.', 'ReadOnlyError');
+      if (!this.__ok) throw ex('The cursor is being iterated or has iterated past its end.', 'InvalidStateError');
+      if (this.__soChaves) throw ex('The cursor is a key cursor.', 'InvalidStateError');
+      return gravar(lojaDoCursor(this), v, this.primaryKey, false, true);
+    };
+    IDBCursor.prototype.delete = function () {
+      var tx = this.__tx; ativa(tx); if (tx.mode === 'readonly') throw ex('The transaction is read-only.', 'ReadOnlyError');
+      if (!this.__ok) throw ex('The cursor is being iterated or has iterated past its end.', 'InvalidStateError');
+      var s = lojaDoCursor(this); return s.delete(this.primaryKey);
+    };
+    IDBObjectStore.prototype.openCursor = function (q, dir) { var l = this.__l; return abrirCursor(this, this.transaction, consulta(q), dir, false, function (f) { return dosRegistros(l, f).map(function (r) { return { k: r.k, pk: r.k }; }); }, false); };
+    IDBObjectStore.prototype.openKeyCursor = function (q, dir) { var l = this.__l; return abrirCursor(this, this.transaction, consulta(q), dir, true, function (f) { return dosRegistros(l, f).map(function (r) { return { k: r.k, pk: r.k }; }); }, false); };
+    IDBIndex.prototype.openCursor = function (q, dir) { var ind = this.__i; return abrirCursor(this, this.objectStore.transaction, consulta(q), dir, false, function (f) { return dosIdx(ind, f).map(function (r) { return { k: r.k, pk: r.pk }; }); }, true); };
+    IDBIndex.prototype.openKeyCursor = function (q, dir) { var ind = this.__i; return abrirCursor(this, this.objectStore.transaction, consulta(q), dir, true, function (f) { return dosIdx(ind, f).map(function (r) { return { k: r.k, pk: r.pk }; }); }, true); };
+
+    // ---- banco ----
+    function novoDB(b) {
+      var d = Object.create(IDBDatabase.prototype);
+      d.name = b.nome; d.onabort = null; d.onclose = null; d.onerror = null; d.onversionchange = null;
+      oculto(d, '__banco', b); oculto(d, '__fechado', false); oculto(d, '__vt', null);
+      Object.defineProperty(d, 'version', { get: function () { return b.versao; }, enumerable: true });
+      Object.defineProperty(d, 'objectStoreNames', { get: function () { return lista(b.ordem); }, enumerable: true });
+      return d;
+    }
+    IDBDatabase.prototype.close = function () { this.__fechado = true; };
+    IDBDatabase.prototype.createObjectStore = function (n, opc) {
+      var vt = this.__vt; if (!vt || vt.__fim) throw ex('The database is not running a version change transaction.', 'InvalidStateError');
+      n = String(n); var b = this.__banco; opc = opc || {};
+      if (b.lojas[n]) throw ex('A store with the specified name already exists.', 'ConstraintError');
+      var kp = opc.keyPath === undefined || opc.keyPath === null ? null : opc.keyPath;
+      if (kp !== null && !caminhoValido(kp)) throw ex('The keyPath option is not a valid key path.', 'SyntaxError');
+      if (opc.autoIncrement && (kp === '' || Array.isArray(kp))) throw ex('The autoIncrement option was set but the keyPath option was empty or an array.', 'InvalidAccessError');
+      b.lojas[n] = { nome: n, keyPath: kp, autoIncrement: !!opc.autoIncrement, registros: [], indices: Object.create(null), ordemInd: [], prox: 1 }; b.ordem.push(n);
+      vt.__desfazer.push(function () { delete b.lojas[n]; b.ordem.splice(b.ordem.indexOf(n), 1); });
+      return vt.objectStore(n);
+    };
+    IDBDatabase.prototype.deleteObjectStore = function (n) {
+      var vt = this.__vt; if (!vt || vt.__fim) throw ex('The database is not running a version change transaction.', 'InvalidStateError');
+      n = String(n); var b = this.__banco, l = b.lojas[n]; if (!l) throw ex('The specified object store was not found.', 'NotFoundError');
+      var pos = b.ordem.indexOf(n); delete b.lojas[n]; b.ordem.splice(pos, 1); delete vt.__lojas[n];
+      vt.__desfazer.push(function () { b.lojas[n] = l; b.ordem.splice(pos, 0, n); });
+    };
+    IDBDatabase.prototype.transaction = function (nomes, modo) {
+      if (this.__fechado) throw ex('The database connection is closing.', 'InvalidStateError');
+      if (this.__vt && !this.__vt.__fim) throw ex('A version change transaction is running.', 'InvalidStateError');
+      var b = this.__banco; nomes = Array.isArray(nomes) ? nomes.map(String) : [String(nomes)];
+      if (!nomes.length) throw ex('The storeNames parameter is empty.', 'InvalidAccessError');
+      nomes.forEach(function (n) { if (!b.lojas[n]) throw ex('One of the specified object stores was not found.', 'NotFoundError'); });
+      modo = modo === undefined ? 'readonly' : String(modo);
+      if (modo !== 'readonly' && modo !== 'readwrite') throw new TypeError("Failed to execute 'transaction' on 'IDBDatabase': The provided value '" + modo + "' is not a valid enum value of type IDBTransactionMode.");
+      return novaTx(this, nomes, modo);
+    };
+
+    // ---- fábrica ----
+    var fabrica = Object.create(IDBFactory.prototype);
+    fabrica.open = function (nome, versao) {
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'open' on 'IDBFactory': 1 argument required, but only 0 present.");
+      nome = String(nome);
+      if (versao !== undefined) { versao = Number(versao); if (!(versao >= 1) || versao > 9007199254740991) throw new TypeError("Failed to execute 'open' on 'IDBFactory': The version provided must not be 0."); versao = Math.floor(versao); }
+      var req = novoReq(null, null, IDBOpenDBRequest.prototype); req.onupgradeneeded = null; req.onblocked = null;
+      depois(function () {
+        var b = bancos[nome], antiga = b ? b.versao : 0, ver = versao === undefined ? (b ? b.versao : 1) : versao;
+        if (ver < antiga) { req.readyState = 'done'; req.error = ex('The requested version (' + ver + ') is less than the existing version (' + antiga + ').', 'VersionError'); emitir(req, 'error', true, true); return; }
+        var novo = !b; if (!b) b = bancos[nome] = { nome: nome, versao: 0, lojas: Object.create(null), ordem: [] };
+        var db = novoDB(b); req.result = db;
+        if (antiga < ver) {
+          b.versao = ver;
+          var vt = novaTx(db, b.ordem, 'versionchange'); db.__vt = vt; req.transaction = vt;
+          vt.__aoCompletar = function () { db.__vt = null; req.transaction = null; req.readyState = 'done'; req.result = db; emitir(req, 'success', false, false); };
+          vt.__aoAbortar = function () {
+            db.__vt = null; b.versao = antiga; if (novo && bancos[nome] === b) delete bancos[nome];
+            req.transaction = null; req.readyState = 'done'; req.result = undefined; req.error = ex('The upgrade transaction was aborted.', 'AbortError'); emitir(req, 'error', true, true);
+          };
+          emitir(req, 'upgradeneeded', false, false, { oldVersion: antiga, newVersion: ver });
+        } else { req.readyState = 'done'; emitir(req, 'success', false, false); }
+      });
+      return req;
+    };
+    fabrica.deleteDatabase = function (nome) {
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'deleteDatabase' on 'IDBFactory': 1 argument required, but only 0 present.");
+      nome = String(nome); var req = novoReq(null, null, IDBOpenDBRequest.prototype); req.onblocked = null;
+      depois(function () { var b = bancos[nome], antiga = b ? b.versao : 0; delete bancos[nome]; req.readyState = 'done'; req.result = undefined; emitir(req, 'success', false, false, { oldVersion: antiga, newVersion: null }); });
+      return req;
+    };
+    fabrica.databases = function () { return Promise.resolve(Object.keys(bancos).map(function (n) { return { name: n, version: bancos[n].versao }; })); };
+    fabrica.cmp = function (a, b) { if (arguments.length < 2) throw new TypeError("Failed to execute 'cmp' on 'IDBFactory': 2 arguments required."); chaveOuErro(a); chaveOuErro(b); return cmpK(a, b); };
+
+    forca(G, 'indexedDB', fabrica);
+    var expor = { IDBFactory: IDBFactory, IDBDatabase: IDBDatabase, IDBObjectStore: IDBObjectStore, IDBTransaction: IDBTransaction, IDBRequest: IDBRequest, IDBOpenDBRequest: IDBOpenDBRequest, IDBKeyRange: IDBKeyRange, IDBCursor: IDBCursor, IDBCursorWithValue: IDBCursorWithValue, IDBIndex: IDBIndex };
+    Object.keys(expor).forEach(function (k) { forca(G, k, expor[k]); });
+  })();
+
   G.__extra = true;
 })(this);
 """#

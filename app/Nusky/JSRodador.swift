@@ -369,7 +369,9 @@ final class JSRodador: @unchecked Sendable {
     ]
     private static let maximoRequisicoesBoot = 120
     private static let maximoRequisicoesVivo = 520
-    private static let maximoBytesResposta = 3_000_000
+    /// Teto de uma resposta que volta para o JavaScript (já descompactada). Era 3 MB e o claude.ai pedia o pt-BR.json, que passa disso:
+    /// sem a tradução o app mostrava a página de erro. 16 MB cobre arquivos de idioma e dados grandes sem arriscar a memória do aparelho.
+    private static let maximoBytesResposta = 16_000_000
     /// Scripts guardados pelo lado nativo não passam pelo heap do JavaScript, então aguentam pacotes maiores.
     private static let maximoBytesScript = 8_000_000
 
@@ -537,6 +539,20 @@ final class JSRodador: @unchecked Sendable {
                 }
                 let href = obj["href"] as? String ?? ""
                 c.resume(returning: href.isEmpty ? .tratado : .navegar(href))
+            }
+        }
+    }
+
+    /// O que ficou esperando na sessão viva (pedidos sem resposta, módulos não concluídos, temporizadores). Só para o diagnóstico.
+    func pendencias() async -> String {
+        await withCheckedContinuation { (c: CheckedContinuation<String, Never>) in
+            fila.async {
+                guard self.fase == .vivo, let ctx = self.contexto,
+                      let texto = ctx.objectForKeyedSubscript("__pendencias")?.call(withArguments: [])?.toString() else {
+                    c.resume(returning: "")
+                    return
+                }
+                c.resume(returning: texto)
             }
         }
     }
