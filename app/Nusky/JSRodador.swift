@@ -367,8 +367,10 @@ final class JSRodador: @unchecked Sendable {
     private static let cabecalhosProibidos: Set<String> = [
         "user-agent", "host", "content-length", "cookie", "connection", "referer"
     ]
-    private static let maximoRequisicoesBoot = 120
-    private static let maximoRequisicoesVivo = 520
+    /// O contador é da página inteira (boot + modo vivo). O claude.ai faz mais de 130 pedidos só para montar (200+ módulos e folhas):
+    /// com teto de 120 os últimos 15 eram cortados e o app mostrava "This page ran into a problem".
+    private static let maximoRequisicoesBoot = 600
+    private static let maximoRequisicoesVivo = 1800
     /// Teto de uma resposta que volta para o JavaScript (já descompactada). Era 3 MB e o claude.ai pedia o pt-BR.json, que passa disso:
     /// sem a tradução o app mostrava a página de erro. 16 MB cobre arquivos de idioma e dados grandes sem arriscar a memória do aparelho.
     private static let maximoBytesResposta = 16_000_000

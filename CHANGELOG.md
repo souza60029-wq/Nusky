@@ -27,6 +27,35 @@ Os relatórios do claude.ai e do chatgpt.com mostram `Itens desenhados: 0` nos d
 
 *Nada disto foi compilado nem rodou no iPhone.* Os testes de JavaScript (`node rodar-tudo.js`) passam; o Swift só foi revisado.
 
+### Rodada 11: o teto de pedidos que derrubava o claude.ai, e `fetch`/`Blob` de verdade
+
+O diagnóstico depois da rodada 10 trouxe a causa do claude.ai: 15 erros `pedido falhou (pedido bloqueado)` em peças que o app
+precisa (`shared-*.js`, `vendor-*.js` e folhas de estilo). Foram 135 pedidos; o teto do boot era 120, e 135 − 120 = 15. O
+contador (`relatorio.requisicoes`) é cumulativo; ao passar do teto o Nusky respondia "pedido bloqueado", o carregador de peças
+do claude.ai marcava erro (`data-chunk-error`) e o app mostrava "This page ran into a problem".
+
+- **Tetos de pedidos: boot 120 → 600 e modo vivo 520 → 1800** (`JSRodador.swift`). O i18n de 3 MB da rodada 10 já estava certo
+  (o erro de "resposta grande demais" sumiu do relatório); este era o próximo bloqueio atrás dele.
+- **ChatGPT: sem erro, sem pedido pendente, tela vazia.** O relatório de pendências mostrou 36 módulos concluídos, 0 pedidos
+  sem resposta e 10 temporizadores na fila, então o app não está esperando rede. Testei no Node o padrão de dados em stream do
+  React Router (`ReadableStream` → `TextEncoderStream` → `TextDecoderStream` → `TransformStream`, leitor que espera antes de os
+  dados chegarem, `tee`, `for await`): tudo funciona. **Continua sem causa provada.** O relatório de pendências agora também mostra:
+  o código de cada temporizador pendente e em quantos ms dispara, a lista de pedidos de dados (sem script, estilo, fonte e
+  imagem) com o status, se o React chegou a montar (chaves `__react...` no documento e no `#root`), variáveis globais do framework
+  e o `readyState`. Com isso o próximo relatório diz se o app buscou dados (ou não) e o que ele aguarda.
+- **`Response` com stream.** `new Response(stream)` agora funciona (`text()`, `json()`, `arrayBuffer()`, `blob()` leem o stream);
+  `response.body` é sempre um stream (ou `null` sem corpo); `clone()` usa `tee`; `Response.json` põe `content-type`;
+  `formData()` lê `application/x-www-form-urlencoded`; novos `bytes()` e `Response.redirect`. Antes `new Response(stream).text()` devolvia `[object Object]`.
+- **`Blob` guarda bytes** (antes só texto, o que estragava dados binários e dava `size` errado): `size` em bytes, `arrayBuffer()`
+  fiel, `slice` com índices negativos e tipo, `stream()`, `bytes()`, blobs dentro de blobs. `File` é uma classe própria (nome e
+  `lastModified`) que continua sendo `Blob`.
+- **`FormData`:** `getAll`, `forEach`, `keys`, `values`, iteração com `for...of`, nome de arquivo no `append`, e `set` mantém a posição.
+- **`Request`:** `arrayBuffer()` e `blob()`.
+- *Limite que continua:* respostas binárias de rede chegam do lado nativo como texto UTF-8, então um `fetch` de imagem ou WASM
+  ainda vem alterado. Corrigir pede mexer na ponte nativa (base64) e não foi feito aqui.
+
+*Nada disto foi compilado nem rodou no iPhone.* `node rodar-tudo.js` passa (36 testes novos em `teste_compat2.js`).
+
 ### Rodada 10: o motivo da página de erro do claude.ai, mais compatibilidade e um relatório de "pendências"
 
 O diagnóstico depois da rodada 9b mostrou o claude.ai montando e caindo na página de erro do próprio app ("This page ran into a

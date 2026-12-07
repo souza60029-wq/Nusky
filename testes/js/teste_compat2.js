@@ -205,9 +205,38 @@ ev(`
   ok(ev('new ReadableStream({start(c){c.close()}}).getReader() instanceof ReadableStreamDefaultReader'), 'ReadableStreamDefaultReader');
   ok((await espera(ev('navigator.clipboard.read().then(function (a) { return Array.isArray(a); })'))) === true, 'clipboard.read');
 
+  // ---------- fetch: Response, Blob, File, FormData ----------
+  igual(await rodar(`
+    var r = new Response(new ReadableStream({ start: function (c) { c.enqueue(new TextEncoder().encode('ol')); c.enqueue(new TextEncoder().encode('á')); c.close(); } }));
+    var t = await r.text();
+    var rs = new Response('texto'); var corpo = rs.body; var rd = corpo.getReader(); var parte = await rd.read();
+    var nulo = new Response(null).body;
+    var j = await Response.json({ a: 1 }).json(); var tipoJson = Response.json({}).headers.get('content-type');
+    var origem = new Response(new ReadableStream({ start: function (c) { c.enqueue(new TextEncoder().encode('dupla')); c.close(); } }));
+    var copia = origem.clone(); var a = await origem.text(), b = await copia.text();
+    var pedacos = []; var rd2 = new Response('xyz').body.getReader(); for (;;) { var x = await rd2.read(); if (x.done) break; pedacos.push(x.value.length); }
+    return [t, parte.value.length, nulo, j.a, tipoJson, a, b, pedacos];
+  `), ['olá', 5, null, 1, 'application/json', 'dupla', 'dupla', [3]], 'Response aceita stream, tem body em stream, clone usa tee e json() ganha content-type');
+  igual(await rodar(`
+    var bin = new Blob([new Uint8Array([0, 255, 128, 7]), 'é']);
+    var ab = new Uint8Array(await bin.arrayBuffer());
+    var fatia = bin.slice(-3), meio = bin.slice(1, 3, 'application/x-teste');
+    var lido = []; var rd = bin.stream().getReader(); for (;;) { var x = await rd.read(); if (x.done) break; lido.push(x.value.length); }
+    var viaResp = new Uint8Array(await new Response(new Blob([new Uint8Array([9, 8, 7])])).arrayBuffer());
+    return [bin.size, Array.from(ab), fatia.size, meio.size, meio.type, lido, Array.from(viaResp), await new Blob(['a', new Blob(['b']), new Uint8Array([99])]).text()];
+  `), [6, [0, 255, 128, 7, 195, 169], 3, 2, 'application/x-teste', [6], [9, 8, 7], 'abc'], 'Blob guarda bytes: tamanho, arrayBuffer, slice, stream e blobs dentro de blobs');
+  igual(ev(`(function () {
+    var f = new File(['abc'], 'a.txt', { type: 'Text/Plain', lastModified: 5 });
+    var fd = new FormData(); fd.append('x', '1'); fd.append('x', '2'); fd.append('arq', new Blob(['zz'])); fd.append('outro', f, 'novo.txt'); fd.set('x', '9');
+    var pares = []; for (var par of fd) pares.push(par[0] + '=' + (typeof par[1] === 'string' ? par[1] : par[1].name));
+    var chaves = Array.from(fd.keys()).join(','), todos = fd.getAll('x');
+    return [f.name, f.lastModified, f.type, f instanceof Blob, f instanceof File, f.size, pares, chaves, todos, fd.get('arq') instanceof File];
+  })()`), ['a.txt', 5, 'text/plain', true, true, 3, ['x=9', 'arq=blob', 'outro=novo.txt'], 'x,arq,outro', ['9'], true], 'File e FormData: nome, iteração, getAll, set na mesma posição');
+  ok((await rodar(`var r = new Response('a=1&b=dois', { headers: { 'content-type': 'application/x-www-form-urlencoded' } }); var f = await r.formData(); return f.get('b');`)) === 'dois', 'Response.formData() lê application/x-www-form-urlencoded');
+
   // ---------- diagnóstico de pendências ----------
   const pend = ev('__pendencias()');
-  ok(/Pedidos de rede sem resposta: \d+/.test(pend) && /Módulos não concluídos: \d+ de \d+/.test(pend) && /Temporizadores na fila: \d+/.test(pend), '__pendencias lista pedidos, módulos e temporizadores');
+  ok(/React: /.test(pend) && /Pedidos de dados feitos/.test(pend) && /document\.readyState: /.test(pend) && /Pedidos de rede sem resposta: \d+/.test(pend) && /Módulos não concluídos: \d+ de \d+/.test(pend) && /Temporizadores na fila: \d+/.test(pend), '__pendencias lista pedidos, módulos e temporizadores');
 
   console.log(falhas ? 'FALHAS: ' + falhas : 'TUDO OK');
   process.exit(falhas ? 1 : 0);

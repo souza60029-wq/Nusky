@@ -1039,7 +1039,7 @@
   };
 
   // ---------- rede ----------
-  var pedidos = {}, proxPedido = 1, pendentes = 0, falhasRede = 0;
+  var pedidos = {}, proxPedido = 1, pendentes = 0, falhasRede = 0, histRede = [];
   function pedir(url, metodo, cab, corpo, ok, falha, guardar) {
     var id = proxPedido++; pendentes++;
     pedidos[id] = { ok: ok, falha: falha, url: String(url), metodo: String(metodo || 'GET') };
@@ -1052,6 +1052,7 @@
     var p = pedidos[id]; if (!p) return;
     delete pedidos[id]; pendentes--;
     // Diagnóstico: pedido que falhou ou voltou com erro (até 25 por página). Mostra se a página ficou esperando um dado que não veio.
+    if (histRede.length < 400) histRede.push({ m: p.metodo, u: p.url, s: status, e: msgErro || '' });
     if ((msgErro || status >= 400) && falhasRede++ < 25) erro('pedido ' + (msgErro ? 'falhou (' + msgErro + ')' : 'voltou ' + status) + ': ' + p.metodo + ' ' + p.url.slice(0, 200));
     try {
       if (msgErro) p.falha(new TypeError(msgErro));
@@ -1084,21 +1085,83 @@
     if (c.__texto !== undefined) return c.__texto;
     return String(c);
   }
+  // Corpo de Response/Blob: bytes de verdade (antes só texto, o que estragava dados binários) e streams.
+  function ehStream(c) { return !!c && typeof c === 'object' && typeof c.getReader === 'function' && typeof c.tee === 'function'; }
+  function paraBytes(c) {
+    if (c == null) return new Uint8Array(0);
+    if (c instanceof ArrayBuffer) return new Uint8Array(c.slice(0));
+    if (ArrayBuffer.isView(c)) return new Uint8Array(c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength));
+    if (c.__b instanceof Uint8Array) return c.__b;
+    return new TextEncoder().encode(corpoTexto(c));
+  }
+  function juntarBytes(lista) {
+    var n = 0, i; for (i = 0; i < lista.length; i++) n += lista[i].length;
+    var todo = new Uint8Array(n), o = 0; for (i = 0; i < lista.length; i++) { todo.set(lista[i], o); o += lista[i].length; }
+    return todo;
+  }
+  // Lê um stream inteiro e devolve o texto (pedaços em string ou em bytes).
+  function lerStream(fonte) {
+    var rd = fonte.getReader(), partes = [], texto = false;
+    function passo() {
+      return rd.read().then(function (x) {
+        if (x.done) return texto ? partes.map(function (p) { return typeof p === 'string' ? p : new TextDecoder().decode(p); }).join('') : new TextDecoder().decode(juntarBytes(partes));
+        var v = x.value; if (typeof v === 'string') texto = true; else v = paraBytes(v);
+        partes.push(v); return passo();
+      });
+    }
+    return passo();
+  }
+  function lerCorpo(r) {
+    r.bodyUsed = true;
+    if (!r.__fonte) return Promise.resolve(r.__texto);
+    var fonte = r.__fonte; r.__fonte = null;
+    return lerStream(fonte).then(function (t) { r.__texto = t; return t; });
+  }
   function Response(corpo, init) {
     init = init || {};
-    this.__texto = corpo == null ? '' : corpoTexto(corpo); this.status = init.status === undefined ? 200 : init.status;
+    if (ehStream(corpo)) { this.__fonte = corpo; this.__texto = undefined; }
+    else this.__texto = corpo == null ? '' : corpoTexto(corpo);
+    this.__nulo = corpo == null;
+    this.status = init.status === undefined ? 200 : init.status;
     this.ok = this.status >= 200 && this.status < 300; this.statusText = init.statusText || '';
     this.headers = new Headers(init.headers); this.url = init.url || ''; this.type = 'basic'; this.redirected = false;
-    this.bodyUsed = false; this.body = null;
+    this.bodyUsed = false;
+    if (corpo != null && !this.headers.has('content-type')) {
+      if (typeof corpo === 'string') this.headers.set('content-type', 'text/plain;charset=UTF-8');
+      else if (corpo instanceof URLSearchParams) this.headers.set('content-type', 'application/x-www-form-urlencoded;charset=UTF-8');
+      else if (corpo.type) this.headers.set('content-type', corpo.type);
+    }
   }
-  Response.prototype.text = function () { this.bodyUsed = true; return Promise.resolve(this.__texto); };
-  Response.prototype.json = function () { var t = this.__texto; this.bodyUsed = true; return new Promise(function (ok, no) { try { ok(JSON.parse(t)); } catch (e) { no(e); } }); };
-  Response.prototype.arrayBuffer = function () { this.bodyUsed = true; return Promise.resolve(new TextEncoder().encode(this.__texto).buffer); };
-  Response.prototype.blob = function () { return Promise.resolve(new Blob([this.__texto])); };
-  Response.prototype.formData = function () { return Promise.reject(new Error('formData não suportado')); };
-  Response.prototype.clone = function () { var r = new Response(this.__texto, { status: this.status, statusText: this.statusText, headers: this.headers, url: this.url }); return r; };
-  Response.error = function () { var r = new Response('', { status: 0 }); r.type = 'error'; return r; };
-  Response.json = function (d, i) { return new Response(JSON.stringify(d), i); };
+  // response.body: o stream que o app passou, ou um stream feito do texto (um pedaço só); null quando não há corpo.
+  Object.defineProperty(Response.prototype, 'body', { configurable: true, enumerable: true,
+    get: function () {
+      if (this.__fonte) return this.__fonte;
+      if (this.__nulo || !G.ReadableStream) return null;
+      if (!this.__stream) { var t = this.__texto; this.__stream = new G.ReadableStream({ start: function (c) { if (t) c.enqueue(new TextEncoder().encode(t)); c.close(); } }); }
+      return this.__stream;
+    },
+    set: function (v) { Object.defineProperty(this, 'body', { value: v, writable: true, configurable: true, enumerable: true }); } });
+  Response.prototype.text = function () { return lerCorpo(this); };
+  Response.prototype.json = function () { return lerCorpo(this).then(function (t) { return JSON.parse(t); }); };
+  Response.prototype.arrayBuffer = function () { return lerCorpo(this).then(function (t) { return new TextEncoder().encode(t).buffer; }); };
+  Response.prototype.bytes = function () { return lerCorpo(this).then(function (t) { return new TextEncoder().encode(t); }); };
+  Response.prototype.blob = function () { var tipo = this.headers.get('content-type') || ''; return lerCorpo(this).then(function (t) { return new Blob([t], { type: tipo }); }); };
+  Response.prototype.formData = function () {
+    var tipo = String(this.headers.get('content-type') || '');
+    return lerCorpo(this).then(function (t) {
+      if (tipo.indexOf('application/x-www-form-urlencoded') < 0) throw new TypeError('Content-Type was not one of "multipart/form-data" or "application/x-www-form-urlencoded".');
+      var f = new FormData(); new URLSearchParams(t).forEach(function (v, k) { f.append(k, v); }); return f;
+    });
+  };
+  Response.prototype.clone = function () {
+    var opc = { status: this.status, statusText: this.statusText, headers: this.headers, url: this.url }, r;
+    if (this.__fonte) { var par = this.__fonte.tee(); this.__fonte = par[0]; r = new Response(par[1], opc); }
+    else { r = new Response(this.__nulo ? null : this.__texto, opc); }
+    r.type = this.type; r.redirected = this.redirected; return r;
+  };
+  Response.error = function () { var r = new Response(null, { status: 0 }); r.type = 'error'; r.ok = false; return r; };
+  Response.json = function (d, i) { i = Object.assign({}, i); i.headers = new Headers(i.headers); if (!i.headers.has('content-type')) i.headers.set('content-type', 'application/json'); return new Response(JSON.stringify(d), i); };
+  Response.redirect = function (url, status) { var r = new Response(null, { status: status || 302, headers: { location: String(url) } }); return r; };
   function Request(entrada, init) {
     init = init || {};
     var base = entrada instanceof Request ? entrada : null;
@@ -1111,17 +1174,47 @@
   Request.prototype.clone = function () { return new Request(this); };
   Request.prototype.text = function () { return Promise.resolve(corpoTexto(this.body)); };
   Request.prototype.json = function () { return this.text().then(JSON.parse); };
-  function Blob(partes, opts) { this.__texto = (partes || []).map(corpoTexto).join(''); this.type = (opts && opts.type) || ''; this.size = this.__texto.length; }
+  Request.prototype.arrayBuffer = function () { return this.text().then(function (t) { return new TextEncoder().encode(t).buffer; }); };
+  Request.prototype.blob = function () { return this.text().then(function (t) { return new Blob([t]); }); };
+  function Blob(partes, opts) {
+    this.__b = juntarBytes(Array.prototype.map.call(partes || [], paraBytes));
+    this.type = (opts && opts.type !== undefined) ? String(opts.type).toLowerCase() : ''; this.size = this.__b.length;
+  }
+  // __texto continua existindo (o resto do ambiente lê por ele), decodificado dos bytes só quando alguém pede.
+  Object.defineProperty(Blob.prototype, '__texto', { configurable: true,
+    get: function () { return this.__t !== undefined ? this.__t : (this.__t = new TextDecoder().decode(this.__b)); },
+    set: function (v) { this.__t = v; } });
   Blob.prototype.text = function () { return Promise.resolve(this.__texto); };
-  Blob.prototype.arrayBuffer = function () { return Promise.resolve(new TextEncoder().encode(this.__texto).buffer); };
-  Blob.prototype.slice = function (a, b) { return new Blob([this.__texto.slice(a, b)], { type: this.type }); };
+  Blob.prototype.arrayBuffer = function () { return Promise.resolve(this.__b.slice().buffer); };
+  Blob.prototype.bytes = function () { return Promise.resolve(this.__b.slice()); };
+  Blob.prototype.slice = function (a, b, tipo) {
+    var n = this.size; a = a === undefined ? 0 : a < 0 ? Math.max(n + a, 0) : Math.min(a, n); b = b === undefined ? n : b < 0 ? Math.max(n + b, 0) : Math.min(b, n);
+    return new Blob([this.__b.subarray(a, Math.max(a, b))], { type: tipo || '' });
+  };
+  Blob.prototype.stream = function () { var bytes = this.__b; return new G.ReadableStream({ start: function (c) { if (bytes.length) c.enqueue(bytes.slice()); c.close(); } }); };
+  Blob.prototype.toString = function () { return '[object Blob]'; };
+  function File(partes, nome, opts) {
+    Blob.call(this, partes, opts);
+    this.name = String(nome); this.lastModified = opts && opts.lastModified !== undefined ? Number(opts.lastModified) : Date.now(); this.webkitRelativePath = '';
+  }
+  File.prototype = Object.create(Blob.prototype); File.prototype.constructor = File; File.prototype.toString = function () { return '[object File]'; };
   function FormData() { this.__l = []; }
-  FormData.prototype.append = function (k, v) { this.__l.push([String(k), v]); };
-  FormData.prototype.set = function (k, v) { this['delete'](k); this.append(k, v); };
+  FormData.prototype.append = function (k, v, nome) {
+    if (v instanceof Blob && !(v instanceof File)) v = new File([v], nome === undefined ? 'blob' : nome, { type: v.type });
+    else if (v instanceof File && nome !== undefined) v = new File([v], nome, { type: v.type, lastModified: v.lastModified });
+    else if (!(v instanceof Blob)) v = String(v);
+    this.__l.push([String(k), v]);
+  };
+  FormData.prototype.getAll = function (k) { k = String(k); return this.__l.filter(function (p) { return p[0] === k; }).map(function (p) { return p[1]; }); };
+  FormData.prototype.forEach = function (fn, t) { this.__l.slice().forEach(function (p) { fn.call(t, p[1], p[0], this); }, this); };
+  FormData.prototype.keys = function () { return this.__l.map(function (p) { return p[0]; })[Symbol.iterator](); };
+  FormData.prototype.values = function () { return this.__l.map(function (p) { return p[1]; })[Symbol.iterator](); };
+  FormData.prototype.set = function (k, v, nome) { var pos = -1; for (var i = 0; i < this.__l.length; i++) if (this.__l[i][0] === String(k)) { pos = i; break; } this['delete'](k); this.append(k, v, nome); if (pos >= 0 && pos < this.__l.length - 1) this.__l.splice(pos, 0, this.__l.pop()); };
   FormData.prototype.get = function (k) { for (var i = 0; i < this.__l.length; i++) if (this.__l[i][0] === k) return this.__l[i][1]; return null; };
   FormData.prototype.has = function (k) { return this.get(k) !== null; };
   FormData.prototype['delete'] = function (k) { this.__l = this.__l.filter(function (p) { return p[0] !== k; }); };
   FormData.prototype.entries = function () { return this.__l.slice()[Symbol.iterator](); };
+  FormData.prototype[Symbol.iterator] = FormData.prototype.entries;
   function AbortSignal() { this.aborted = false; this.reason = undefined; this.onabort = null; this.__ev = null; }
   AbortSignal.prototype.addEventListener = AlvoEventos.addEventListener; AbortSignal.prototype.removeEventListener = AlvoEventos.removeEventListener;
   AbortSignal.prototype.throwIfAborted = function () { if (this.aborted) throw this.reason; };
@@ -2030,7 +2123,7 @@
   G.MessageEvent = subEvento('MessageEvent'); G.PopStateEvent = subEvento('PopStateEvent'); G.HashChangeEvent = subEvento('HashChangeEvent'); G.StorageEvent = subEvento('StorageEvent');
   G.EventTarget = function () {}; Object.keys(AlvoEventos).forEach(function (k) { G.EventTarget.prototype[k] = AlvoEventos[k]; });
   G.Document = Document; G.URL = URL; G.URLSearchParams = URLSearchParams; G.TextEncoder = TextEncoder; G.TextDecoder = TextDecoder;
-  G.Headers = Headers; G.Response = Response; G.Request = Request; G.Blob = Blob; G.FormData = FormData; G.File = Blob;
+  G.Headers = Headers; G.Response = Response; G.Request = Request; G.Blob = Blob; G.FormData = FormData; G.File = File;
   G.AbortController = AbortController; G.AbortSignal = AbortSignal; G.XMLHttpRequest = XHR;
   G.Image = function (w, h) { var e = doc.createElement('img'); return e; };
   G.Option = function (t, v) { var e = doc.createElement('option'); if (t) e.textContent = t; if (v !== undefined) e.setAttribute('value', v); return e; };
@@ -2234,7 +2327,26 @@
     l.push('Módulos não concluídos: ' + abertos.length + ' de ' + todos.length + ' (estado 1 baixando/lendo, 2 executando)');
     abertos.slice(0, 15).forEach(function (r) { l.push('  estado ' + r.estado + ' ' + String(r.url).slice(0, 170)); });
     l.push('Módulos com erro: ' + todos.filter(function (r) { return r.estado === 4; }).length);
+    var agoraT = vivo ? Date.now() : agora;
     l.push('Temporizadores na fila: ' + fila.length);
+    fila.slice().sort(function (a, b) { return a.due - b.due; }).slice(0, 12).forEach(function (t) {
+      var cod = ''; try { cod = String(t.fn).replace(/\s+/g, ' ').slice(0, 120); } catch (e) {}
+      l.push('  em ' + Math.max(0, Math.round(t.due - agoraT)) + ' ms' + (t.repete ? ' (repete a cada ' + t.ms + ' ms)' : '') + ': ' + cod);
+    });
+    // Pedidos que não são script, estilo, fonte nem imagem: são os dados que o app foi buscar (e como terminaram).
+    var dados = histRede.filter(function (h) { return !/\.(m?js|css|woff2?|ttf|otf|png|jpe?g|gif|svg|webp|ico)(\?|$)/i.test(h.u.split('#')[0]); });
+    l.push('Pedidos de dados feitos (sem script, estilo, fonte e imagem): ' + dados.length + ' de ' + histRede.length + ' pedidos respondidos');
+    dados.slice(0, 30).forEach(function (h) { l.push('  ' + h.m + ' ' + (h.e ? 'FALHOU (' + h.e + ')' : h.s) + ' ' + h.u.slice(0, 150)); });
+    // O React chegou a montar? Ele deixa chaves __react... no elemento raiz (hydrateRoot) e nos elementos que desenha.
+    var reacts = [];
+    [doc, doc.documentElement, doc.body, doc.getElementById && doc.getElementById('root')].forEach(function (n, i) {
+      if (!n) return; var ks = Object.keys(n).filter(function (k) { return /^__react/.test(k); });
+      if (ks.length) reacts.push(['document', 'html', 'body', '#root'][i] + ': ' + ks.map(function (k) { return k.slice(0, 18); }).join(','));
+    });
+    l.push('React: ' + (reacts.length ? reacts.join(' | ') : 'nenhuma chave __react encontrada (não montou ou usa outra forma)'));
+    var globais = Object.keys(G).filter(function (k) { return /^(__reactRouter|__remix|__staticRouter|__NEXT|__vite|__oai|__STATSIG|__remixContext)/i.test(k); });
+    l.push('Variáveis globais do framework: ' + (globais.length ? globais.slice(0, 12).join(', ') : 'nenhuma'));
+    l.push('document.readyState: ' + doc.readyState);
     return l.join('\n');
   };
   G.__estatisticas = function () { return JSON.stringify({ executados: estat.executados, ignorados: estat.ignorados, bloqueados: estat.bloqueados, timers: execTimers, pendentes: pendentes, vivo: vivo }); };
