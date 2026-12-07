@@ -612,6 +612,9 @@ enum DiagnosticoJS {
         let inicio = CFAbsoluteTimeGetCurrent()
         let escuro = await MainActor.run { Aparencia.sitesEmModoEscuro() }
         let limiteJS = PerfisDeSite.para(host: base.host)?.tempoJS ?? JSRodador.limitePadrao
+        // O Diagnóstico liga a captura de exceções e a busca de código (ver JSRodador.capturarExcecoes); desliga ao sair.
+        JSRodador.capturarExcecoes = true
+        defer { JSRodador.capturarExcecoes = false }
         let rodado = await JSRodador.processar(html: html, pagina: base, largura: Int(largura), escuro: escuro, limite: limiteJS)
         let tempoTotal = CFAbsoluteTimeGetCurrent() - inicio
 
@@ -636,7 +639,11 @@ enum DiagnosticoJS {
         }
         // Antes de fechar, pergunta o que ficou esperando: é a pista quando nada erra e a tela não monta.
         var pendencias = ""
-        if let sessao = rodado.sessao { pendencias = await sessao.pendencias() }
+        var trechos = ""
+        if let sessao = rodado.sessao {
+            pendencias = await sessao.pendencias()
+            trechos = await sessao.buscarNoCodigo(["software is out of date", "data-chunk-error", "__reactRouterContext", "hydrateRoot"])
+        }
         // O diagnóstico só olha o resultado: a sessão viva não pode ficar aberta (memória).
         rodado.sessao?.fechar()
 
@@ -668,6 +675,10 @@ enum DiagnosticoJS {
             if !pendencias.isEmpty {
                 linhas.append("PENDÊNCIAS no fim da espera:")
                 for l in pendencias.split(separator: "\n", omittingEmptySubsequences: true) { linhas.append("  " + l) }
+            }
+            if !trechos.isEmpty {
+                linhas.append("TRECHOS DE CÓDIGO (busca nos scripts baixados):")
+                for l in trechos.split(separator: "\n", omittingEmptySubsequences: true) { linhas.append("  " + l) }
             }
         }
         linhas.append("")

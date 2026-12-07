@@ -32,4 +32,9 @@ ok(JSON.stringify(roda('var x=(2)/1;__r.push(/(?<=a)b/.test("ab"),x)')) === '[tr
 ok(mod('if(a){b()}/(?<=x)y/.test(z)').indexOf('__rx(') >= 0, 'regex depois de "}" fechado e sem aspas ainda é trocado');
 const estr = ctx.__modernizar('if(a){b()}/(?<=x)y/.test(z)', true);
 ok(estr.indexOf('__rx(') < 0, 'modo estrito não usa o palpite do "}"');
+// Captura de exceções (só no Diagnóstico): catch (e) { vira registro da exceção; o resto do código continua igual.
+ok(ctx.__modernizar('try { null.x } catch (e) { }', false, true).indexOf('{__cap(e); }') >= 0 || ctx.__modernizar('try { null.x } catch (e) { }', false, true).indexOf('__cap(e);') >= 0, 'captura: catch (e) { passa a registrar a exceção');
+ok(ctx.__modernizar('try {} catch ({ message }) { }', false, true).indexOf('__cap') < 0 && ctx.__modernizar('try {} catch { }', false, true).indexOf('__cap') < 0, 'captura: catch com desestruturação ou sem nome fica como está');
+ok(ctx.__modernizar('function f(){ return 1 }', false, false) === 'function f(){ return 1 }', 'sem captura nada muda');
+ok(parseia(ctx.__modernizar('var a=(function(){ try { throw 1 } catch (e) { return /(?<=a)b/.test("ab") } })()', false, true)) , 'captura junto com a troca de regex continua gerando código válido');
 console.log(falhas ? 'FALHAS: ' + falhas : 'TUDO OK'); process.exit(falhas ? 1 : 0);

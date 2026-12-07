@@ -99,6 +99,10 @@ final class JSRodador: @unchecked Sendable {
     static var vivoAtivo: Bool {
         UserDefaults.standard.object(forKey: chaveVivo) as? Bool ?? true
     }
+    /// Só o Diagnóstico liga: registra as exceções que o app engole (try/catch do React e do roteador) e mantém os scripts
+    /// grandes na memória até o fim, para a busca de trechos de código funcionar.
+    static var capturarExcecoes = false
+
     static var bloquearAtivo: Bool {
         UserDefaults.standard.object(forKey: chaveBloquear) as? Bool ?? false
     }
@@ -241,6 +245,7 @@ final class JSRodador: @unchecked Sendable {
             "escuro": escuro,
             "vivo": JSRodador.vivoAtivo,
             "bloquear": JSRodador.bloquearAtivo,
+            "capturar": JSRodador.capturarExcecoes,
             // Perfil do site (ver PerfisDeSite): modo honesto e scripts que não devem rodar.
             "honesto": PerfisDeSite.para(host: pagina.host)?.honesto ?? false,
             "ignorar": PerfisDeSite.para(host: pagina.host)?.ignorarScripts ?? []
@@ -289,7 +294,7 @@ final class JSRodador: @unchecked Sendable {
             let resposta = self.avaliar(ctx: ctx, fonte: texto, origem: url)
             // Pacotes grandes não voltam a ser usados na mesma página: libera já. Os pequenos ficam (tags repetidas).
             // Se o script falhou ao ler, o texto fica: o JavaScript pode pedi-lo de volta para tentar de novo reescrito.
-            if resposta.isEmpty && bytes.count > 256_000 { self.scriptsGuardados[url] = nil }
+            if resposta.isEmpty && bytes.count > 256_000 && !JSRodador.capturarExcecoes { self.scriptsGuardados[url] = nil }
             return resposta
         }
         ctx.setObject(aoAvaliarGuardado, forKeyedSubscript: "__avaliarGuardado" as NSString)
@@ -543,6 +548,47 @@ final class JSRodador: @unchecked Sendable {
                 c.resume(returning: href.isEmpty ? .tratado : .navegar(href))
             }
         }
+    }
+
+    /// Procura trechos nos scripts que o lado nativo guardou e devolve o código ao redor (só para o diagnóstico): é como se
+    /// lê a regra que um site usa para decidir algo, por exemplo mostrar a própria página de erro.
+    func buscarNoCodigo(_ termos: [String]) async -> String {
+        await withCheckedContinuation { (c: CheckedContinuation<String, Never>) in
+            fila.async {
+                var saida: [String] = []
+                for termo in termos {
+                    let agulha = Array(termo.utf8)
+                    var achados = 0
+                    for (url, bytes) in self.scriptsGuardados where achados < 2 {
+                        guard let pos = JSRodador.posicao(de: agulha, em: bytes) else { continue }
+                        let ini = max(0, pos - 420)
+                        let fim = min(bytes.count, pos + agulha.count + 220)
+                        var trecho = String(decoding: bytes[ini..<fim], as: UTF8.self)
+                        trecho = trecho.replacingOccurrences(of: "\n", with: " ")
+                        saida.append("\"\(termo)\" em \(url):")
+                        saida.append("  " + trecho)
+                        achados += 1
+                    }
+                    if achados == 0 { saida.append("\"\(termo)\": não achei nos scripts guardados") }
+                }
+                c.resume(returning: saida.joined(separator: "\n"))
+            }
+        }
+    }
+
+    private static func posicao(de agulha: [UInt8], em palheiro: [UInt8]) -> Int? {
+        guard let primeiro = agulha.first, palheiro.count >= agulha.count else { return nil }
+        let ultimo = palheiro.count - agulha.count
+        var i = 0
+        while i <= ultimo {
+            if palheiro[i] == primeiro {
+                var j = 1
+                while j < agulha.count && palheiro[i + j] == agulha[j] { j += 1 }
+                if j == agulha.count { return i }
+            }
+            i += 1
+        }
+        return nil
     }
 
     /// O que ficou esperando na sessão viva (pedidos sem resposta, módulos não concluídos, temporizadores). Só para o diagnóstico.

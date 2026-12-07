@@ -35,6 +35,7 @@ enum PerfisDeSite {
     static let padrao = #"""
     {
       "claude.ai": {
+        "agente": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
         "tempoJS": 10,
         "css": "#js-cannot-start{display:none!important}",
         "nota": "O aviso 'sua versão está desatualizada' é o que a página mostra enquanto o app ainda não iniciou: no Nusky ele demora alguns segundos e a tela aparece depois. Por isso o aviso fica escondido. O modo honesto foi testado e piorou (quebrou o início com um erro de regex)."
@@ -44,8 +45,9 @@ enum PerfisDeSite {
         "nota": "Página pesada: espera mais pela primeira exibição."
       },
       "chatgpt.com": {
+        "agente": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
         "tempoJS": 10,
-        "nota": "Página pesada: espera mais pela primeira exibição."
+        "nota": "Página pesada: espera mais pela primeira exibição. O agente iOS 18 é um experimento (rodada 12): o ChatGPT monta o React só se o navegador passar na checagem de versão? Se piorar, tire a linha."
       },
       "arena.ai": {
         "tempoJS": 8

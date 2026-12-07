@@ -1060,7 +1060,7 @@ enum AmbienteJS {
     var p = pedidos[id]; if (!p) return;
     delete pedidos[id]; pendentes--;
     // Diagnóstico: pedido que falhou ou voltou com erro (até 25 por página). Mostra se a página ficou esperando um dado que não veio.
-    if (histRede.length < 400) histRede.push({ m: p.metodo, u: p.url, s: status, e: msgErro || '' });
+    if (histRede.length < 400) histRede.push({ m: p.metodo, u: p.url, s: status, e: msgErro || '', t: (texto && !/\.(m?js|css|woff2?|png|jpe?g|gif|svg|webp)(\?|$)/i.test(p.url)) ? String(texto).slice(0, 160).replace(/\s+/g, ' ') : '' });
     if ((msgErro || status >= 400) && falhasRede++ < 25) erro('pedido ' + (msgErro ? 'falhou (' + msgErro + ')' : 'voltou ' + status) + ': ' + p.metodo + ' ' + p.url.slice(0, 200));
     try {
       if (msgErro) p.falha(new TypeError(msgErro));
@@ -1565,13 +1565,25 @@ enum AmbienteJS {
   // Cada bloco vira um campo estático que roda os mesmos comandos, na mesma ordem e com o mesmo `this`:
   //   static { corpo }   ->   static __nsb0=(()=>{ corpo })();
   // Só é chamada quando o script falhou ao ler, então scripts comuns não pagam nada.
-  function modernizar(src, estrito) {
-    if (!/static\s*\{/.test(src) && !/\(\?<[=!]/.test(src) && !/\/[dgimsuy]*v[dgimsuy]*(?![\w$])/.test(src)) return src;
+  // Só no Diagnóstico (__pagina.capturar): nos arquivos que têm o React ou o roteador, cada `catch (e) {` passa a anotar a
+  // exceção que o app engoliu. É assim que se vê o erro por trás de uma "página de erro" do próprio site.
+  var capturarExc = !!(G.__pagina && G.__pagina.capturar), capturadas = [], vistasCap = Object.create(null);
+  function alvoDeCaptura(cod) { return capturarExc && typeof cod === 'string' && /getDerivedStateFromError|componentDidCatch|__reactRouter/.test(cod); }
+  G.__cap = function (e) {
+    try {
+      var msg = e && e.message !== undefined ? (e.name || 'Error') + ': ' + e.message : String(e);
+      msg = msg.slice(0, 240); if (vistasCap[msg] || capturadas.length >= 60) return; vistasCap[msg] = 1;
+      var pilha = e && typeof e.stack === 'string' ? ' | ' + e.stack.split('\n').slice(0, 3).join(' « ').slice(0, 260) : '';
+      capturadas.push((Date.now() - inicioMs) + ' ms: ' + msg + pilha);
+    } catch (x) {}
+  };
+  function modernizar(src, estrito, capturar) {
+    if (!capturar && !/static\s*\{/.test(src) && !/\(\?<[=!]/.test(src) && !/\/[dgimsuy]*v[dgimsuy]*(?![\w$])/.test(src)) return src;
     var n = src.length, ed = [], k = 0;
     // Varre o código de `i` até `lim`. As expressões dentro de `${ }` de um template também são varridas (recursão):
     // um regex com lookbehind ali dentro também precisa ser trocado.
     function varrer(i, lim) {
-      var prev = '', prevIni = -1, antesPonto = false, pilha = [], pp = [];
+      var prev = '', prevIni = -1, antesPonto = false, pilha = [], pp = [], catchNome = null, catchPos = 0;
       while (i < lim) {
         var c = src.charCodeAt(i);
         if (c <= 32) { i++; continue; }
@@ -1607,9 +1619,21 @@ enum AmbienteJS {
         }
         if (c === 39 || c === 34) { i = pularString(src, i, c); prev = 'str'; continue; }
         if (c === 96) { i = varrerTemplate(i); prev = 'str'; continue; }
-        if (c === 40) { pp.push((prev === 'if' || prev === 'while' || prev === 'for' || prev === 'with') && !antesPonto); prev = '('; i++; continue; }
-        if (c === 41) { prev = pp.pop() ? ')c' : ')'; i++; continue; }
-        if (c === 123) { pilha.push(prev === 'static' && !antesPonto ? { ini: prevIni, abre: i } : null); prev = '{'; i++; continue; }
+        if (c === 40) { pp.push(prev === 'catch' && !antesPonto ? { catchIni: i } : ((prev === 'if' || prev === 'while' || prev === 'for' || prev === 'with') && !antesPonto)); prev = '('; i++; continue; }
+        if (c === 41) {
+          var v = pp.pop(); catchNome = null;
+          if (v && v.catchIni !== undefined) {
+            // catch (e) { ...: no modo de captura (só Diagnóstico) o bloco passa a registrar a exceção que o app engole.
+            var nomeC = src.slice(v.catchIni + 1, i).trim();
+            if (capturar && /^[A-Za-z_$][\w$]*$/.test(nomeC)) { catchNome = nomeC; catchPos = i; }
+            prev = ')';
+          } else prev = v ? ')c' : ')';
+          i++; continue;
+        }
+        if (c === 123) {
+          if (catchNome !== null && src.slice(catchPos + 1, i).trim() === '') ed.push([i + 1, i + 1, '__cap(' + catchNome + ');']);
+          catchNome = null;
+          pilha.push(prev === 'static' && !antesPonto ? { ini: prevIni, abre: i } : null); prev = '{'; i++; continue; }
         if (c === 125) {
           var e = pilha.pop();
           if (e) { ed.push([e.ini, e.abre + 1, 'static __nsb' + (k++) + '=(()=>{']); ed.push([i, i + 1, '})();']); }
@@ -1650,6 +1674,13 @@ enum AmbienteJS {
     return ' | perto de: «' + linha.slice(Math.max(0, c - 50), c + 50) + '»';
   }
   function avaliarModulo(codigo, url) {
+    if (alvoDeCaptura(codigo)) {
+      var inst = modernizar(codigo, false, true);
+      if (inst !== codigo) {
+        try { return (0, eval)(inst + '\n//# sourceURL=' + url); }
+        catch (e0) { if (!(e0 instanceof SyntaxError) && !erroDeLeitura(e0 && e0.message || e0)) throw e0; }
+      }
+    }
     try { return (0, eval)(codigo + '\n//# sourceURL=' + url); }
     catch (e) {
       // Em alguns caminhos do JavaScriptCore, erros de compilação atravessam
@@ -1721,8 +1752,10 @@ enum AmbienteJS {
       return r.promessa;
     }
   }
+  var rejeicoesImport = 0;
   function importarDinamico(spec, base) {
-    return new Promise(function (res, rej) {
+    return new Promise(function (res0, rej0) {
+      var res = res0, rej = function (e) { if (rejeicoesImport++ < 15) erro('import("' + String(spec).slice(0, 140) + '") rejeitado: ' + (e && e.message || e)); rej0(e); };
       var u = resolverModulo(spec, base);
       if (!u) { rej(new TypeError('Failed to resolve module specifier "' + spec + '"')); return; }
       var r = modulo(u);
@@ -1797,7 +1830,7 @@ enum AmbienteJS {
     var m = G.__avaliarGuardado(String(url));
     if (m && erroDeLeitura(m) && typeof G.__fonteGuardada === 'function') {
       // O script nem chegou a rodar: tenta de novo com a sintaxe nova reescrita (static { } de classe).
-      var fonte = G.__fonteGuardada(String(url)), novo = fonte ? modernizar(fonte) : fonte;
+      var fonte = G.__fonteGuardada(String(url)), novo = fonte ? modernizar(fonte, false, alvoDeCaptura(fonte)) : fonte;
       if (novo && novo !== fonte) {
         m = G.__avaliar(String(url), novo);
         if (m && erroDeLeitura(m)) { var estr = modernizar(fonte, true); if (estr !== novo && estr !== fonte) m = G.__avaliar(String(url), estr); }
@@ -1811,7 +1844,7 @@ enum AmbienteJS {
     if (typeof G.__avaliar === 'function') {
       var texto = String(codigo), msg = G.__avaliar(String(origem), texto);
       if (msg && erroDeLeitura(msg)) {
-        var novo = modernizar(texto);
+        var novo = modernizar(texto, false, alvoDeCaptura(texto));
         if (novo !== texto) {
           msg = G.__avaliar(String(origem), novo);
           if (msg && erroDeLeitura(msg)) { var estr = modernizar(texto, true); if (estr !== novo && estr !== texto) msg = G.__avaliar(String(origem), estr); }
@@ -2344,7 +2377,7 @@ enum AmbienteJS {
     // Pedidos que não são script, estilo, fonte nem imagem: são os dados que o app foi buscar (e como terminaram).
     var dados = histRede.filter(function (h) { return !/\.(m?js|css|woff2?|ttf|otf|png|jpe?g|gif|svg|webp|ico)(\?|$)/i.test(h.u.split('#')[0]); });
     l.push('Pedidos de dados feitos (sem script, estilo, fonte e imagem): ' + dados.length + ' de ' + histRede.length + ' pedidos respondidos');
-    dados.slice(0, 30).forEach(function (h) { l.push('  ' + h.m + ' ' + (h.e ? 'FALHOU (' + h.e + ')' : h.s) + ' ' + h.u.slice(0, 150)); });
+    dados.slice(0, 30).forEach(function (h) { l.push('  ' + h.m + ' ' + (h.e ? 'FALHOU (' + h.e + ')' : h.s) + ' ' + h.u.slice(0, 150) + (h.t ? '  →  ' + h.t : '')); });
     // O React chegou a montar? Ele deixa chaves __react... no elemento raiz (hydrateRoot) e nos elementos que desenha.
     var reacts = [];
     [doc, doc.documentElement, doc.body, doc.getElementById && doc.getElementById('root')].forEach(function (n, i) {
@@ -2355,6 +2388,7 @@ enum AmbienteJS {
     var globais = Object.keys(G).filter(function (k) { return /^(__reactRouter|__remix|__staticRouter|__NEXT|__vite|__oai|__STATSIG|__remixContext)/i.test(k); });
     l.push('Variáveis globais do framework: ' + (globais.length ? globais.slice(0, 12).join(', ') : 'nenhuma'));
     l.push('document.readyState: ' + doc.readyState);
+    if (capturarExc) { l.push('Exceções capturadas nos try/catch do app (React e roteador): ' + capturadas.length); capturadas.slice(0, 40).forEach(function (c) { l.push('  ' + c); }); }
     return l.join('\n');
   };
   G.__estatisticas = function () { return JSON.stringify({ executados: estat.executados, ignorados: estat.ignorados, bloqueados: estat.bloqueados, timers: execTimers, pendentes: pendentes, vivo: vivo }); };

@@ -27,6 +27,38 @@ Os relatórios do claude.ai e do chatgpt.com mostram `Itens desenhados: 0` nos d
 
 *Nada disto foi compilado nem rodou no iPhone.* Os testes de JavaScript (`node rodar-tudo.js`) passam; o Swift só foi revisado.
 
+### Rodada 12: claude.ai sem erro nenhum e mesmo assim a página de erro; ChatGPT sem nenhum pedido de dados
+
+O diagnóstico depois da rodada 11 mostrou:
+
+- **claude.ai:** `Erros: 0`, os pedidos de dados deram 200 (tradução, `edge-api/bootstrap`, `client-health/check`) e o React montou no
+  `#root` (chave `__reactContainer$`). Mesmo assim a tela é a página de erro do próprio app ("This page ran into a problem / Your
+  device's software is out of date"), que é React renderizando, não o aviso estático escondido. O app engole a exceção (nada em
+  `console.error`, nenhuma rejeição visível). A causa **ainda não está provada**. Duas explicações em pé: (a) o app lança uma exceção
+  de render por falta de alguma API; (b) o app compara o aparelho com o piso que ele mesmo declara (`data-browser-floor`: Safari e iOS
+  18) e mostra a página de propósito para um iOS 15.
+- **ChatGPT:** 36 módulos concluídos, **0 pedidos de dados** e nenhuma chave `__react` no documento: o React nunca chegou a montar
+  (nenhum `hydrateRoot`), embora o roteador (`__reactRouterVersion`) e o Statsig tenham carregado. O visibilityState, o foco e o
+  `readyState` estão normais, então não é a condição de visibilidade.
+
+O que mudou, em ordem de quanto ajuda a achar a causa:
+
+- **Experimento de User-Agent:** `claude.ai` e `chatgpt.com` passaram a se apresentar como iPhone com iOS 18.1 / Safari 18.1 (campo
+  `agente` do perfil; vale para a página, o CSS, o `fetch` e o `navigator.userAgent`). Se a hipótese (b) estiver certa, a página de erro
+  do Claude some. É só uma linha de JSON no perfil: se piorar, tire.
+- **Diagnóstico: exceções engolidas.** No Diagnóstico (nunca no uso normal), os arquivos que têm React ou roteador
+  (`getDerivedStateFromError`, `componentDidCatch`, `__reactRouter`) são reescritos para que cada `catch (e) {` registre a
+  exceção. O relatório mostra até 40 mensagens distintas, com o começo da pilha: é onde aparece o erro por trás da página de erro.
+  `catch ({ message })` e `catch {` ficam como estão. Testado: o código reescrito se comporta igual.
+- **Diagnóstico: trechos de código.** O relatório procura "software is out of date", `data-chunk-error`, `__reactRouterContext` e
+  `hydrateRoot` nos scripts baixados e imprime o código ao redor (420 caracteres antes e 220 depois): é a forma de ler a regra que o
+  site usa para decidir. No Diagnóstico os scripts grandes também deixam de ser descartados da memória depois de rodar.
+- **Diagnóstico: `import()` rejeitado** aparece em "Erros" (até 15), e as respostas de dados mostram o começo do corpo (160
+  caracteres), para ver, por exemplo, o que o `client-health/check` do Claude devolveu.
+
+*Nada disto foi compilado nem rodou no iPhone.* `node rodar-tudo.js` passa. Mexeram em Swift: `JSRodador.swift` (flag, busca de
+código), `Diagnostico.swift` e `PerfisDeSite.swift` (dois `agente`).
+
 ### Rodada 11: o teto de pedidos que derrubava o claude.ai, e `fetch`/`Blob` de verdade
 
 O diagnóstico depois da rodada 10 trouxe a causa do claude.ai: 15 erros `pedido falhou (pedido bloqueado)` em peças que o app
