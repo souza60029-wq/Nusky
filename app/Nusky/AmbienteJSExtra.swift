@@ -1613,6 +1613,121 @@ extension AmbienteJS {
     Object.keys(expor).forEach(function (k) { forca(G, k, expor[k]); });
   })();
 
+  // ---------- interfaces e membros que o navegador tem e faltavam (rodada 13) ----------
+  // O claude.ai quebrava com "ReferenceError: Can't find variable: History" e "navigator.serviceWorker.getRegistrations":
+  // código de site cita essas classes e objetos sem checar, porque o Safari sempre os tem.
+  (function () {
+    function ilegal() { throw new TypeError('Illegal constructor'); }
+    function classe(nome, teste) {
+      if (G[nome] !== undefined) return;
+      var C = function () { ilegal(); };
+      Object.defineProperty(C, 'name', { value: nome });
+      if (teste) { try { Object.defineProperty(C, Symbol.hasInstance, { value: function (x) { try { return !!x && teste(x); } catch (e) { return false; } } }); } catch (e) {} }
+      forca(G, nome, C);
+    }
+    function igualA(f) { return function (x) { return x === f(); }; }
+    var doc = G.document, nav = G.navigator;
+
+    // History: os métodos passam para History.prototype (quem remenda `History.prototype.pushState` passa a valer) e o
+    // objeto `history` herda deles. `state`, `length` e `scrollRestoration` continuam no próprio objeto.
+    if (G.History === undefined && G.history) {
+      var H = function History() { ilegal(); };
+      ['pushState', 'replaceState', 'back', 'forward', 'go'].forEach(function (k) {
+        var f = G.history[k];
+        if (typeof f === 'function') {
+          Object.defineProperty(H.prototype, k, { value: function () { return f.apply(G.history, arguments); }, writable: true, configurable: true, enumerable: true });
+          try { delete G.history[k]; } catch (e) {}
+        }
+      });
+      try { Object.setPrototypeOf(G.history, H.prototype); } catch (e) {}
+      forca(G, 'History', H);
+    }
+    classe('Location', igualA(function () { return G.location; }));
+    classe('Navigator', igualA(function () { return G.navigator; }));
+    classe('Screen', igualA(function () { return G.screen; }));
+    classe('Window', function (x) { return x === G || x === G.window || x === G.self; });
+    classe('HTMLDocument', function (x) { return x.nodeType === 9; });
+    classe('XMLDocument', function () { return false; });
+    classe('DocumentType', function (x) { return x.nodeType === 10; });
+    classe('VisualViewport', igualA(function () { return G.visualViewport; }));
+    classe('StorageManager', igualA(function () { return nav && nav.storage; }));
+    classe('SpeechSynthesis', igualA(function () { return G.speechSynthesis; }));
+    classe('PerformanceTiming', igualA(function () { return G.performance && G.performance.timing; }));
+    classe('PerformanceNavigation', igualA(function () { return G.performance && G.performance.navigation; }));
+    classe('XMLHttpRequestUpload', function (x) { return !!G.XMLHttpRequest && x instanceof G.EventTarget && x.__upload === true; });
+    classe('XMLHttpRequestEventTarget', function (x) { return !!G.XMLHttpRequest && x instanceof G.XMLHttpRequest; });
+    classe('CanvasRenderingContext2D', function (x) { return !!x.canvas && typeof x.fillRect === 'function'; });
+    var etiqueta = function (tags) { return function (x) { return !!x.tagName && tags.indexOf(String(x.tagName).toLowerCase()) >= 0; }; };
+    var svg = function (tags) { return function (x) { return !!x.tagName && x.namespaceURI === 'http://www.w3.org/2000/svg' && tags.indexOf(String(x.localName || x.tagName).toLowerCase()) >= 0; }; };
+    classe('HTMLFrameElement', etiqueta(['frame'])); classe('HTMLFrameSetElement', etiqueta(['frameset'])); classe('HTMLDirectoryElement', etiqueta(['dir'])); classe('HTMLMarqueeElement', etiqueta(['marquee']));
+    [['SVGAElement', 'a'], ['SVGCircleElement', 'circle'], ['SVGClipPathElement', 'clippath'], ['SVGDefsElement', 'defs'], ['SVGEllipseElement', 'ellipse'], ['SVGGElement', 'g'],
+      ['SVGImageElement', 'image'], ['SVGLineElement', 'line'], ['SVGLinearGradientElement', 'lineargradient'], ['SVGMaskElement', 'mask'], ['SVGPatternElement', 'pattern'],
+      ['SVGPolygonElement', 'polygon'], ['SVGPolylineElement', 'polyline'], ['SVGRadialGradientElement', 'radialgradient'], ['SVGRectElement', 'rect'], ['SVGStopElement', 'stop'],
+      ['SVGSymbolElement', 'symbol'], ['SVGTextElement', 'text'], ['SVGTSpanElement', 'tspan'], ['SVGUseElement', 'use'], ['SVGForeignObjectElement', 'foreignobject']
+    ].forEach(function (p) { classe(p[0], svg([p[1]])); });
+    // Interfaces sem construtor que só aparecem em instanceof/typeof (nenhuma tem instância própria aqui).
+    ['HTMLAllCollection', 'HTMLFormControlsCollection', 'HTMLOptionsCollection', 'DOMStringList', 'DOMStringMap', 'MutationRecord', 'ResizeObserverEntry', 'IntersectionObserverEntry',
+      'PerformanceObserverEntryList', 'CSSImportRule', 'CSSFontFaceRule', 'CSSSupportsRule', 'CSSPageRule', 'CSSNamespaceRule', 'CSSKeyframeRule', 'CSSConditionRule', 'CSSGroupingRule',
+      'MediaList', 'TouchList', 'ReadableStreamDefaultController', 'WritableStreamDefaultController', 'TransformStreamDefaultController', 'ServiceWorkerContainer', 'Cache', 'CacheStorage',
+      'ImageBitmap', 'CanvasGradient', 'CanvasPattern', 'TextMetrics', 'AudioNode', 'MediaStreamTrack', 'MediaDevices', 'MediaError', 'TimeRanges', 'TextTrack', 'TextTrackCue',
+      'Plugin', 'PluginArray', 'MimeType', 'MimeTypeArray', 'BarProp', 'SpeechSynthesisVoice', 'GeolocationPosition', 'GeolocationPositionError', 'FontFaceSet', 'AnimationTimeline',
+      'DataTransferItem', 'DataTransferItemList', 'DOMRectList', 'Gamepad', 'ValidityState'].forEach(function (n) { classe(n, null); });
+    // Eventos (têm construtor).
+    function subEv(nome, padroes) {
+      if (G[nome] !== undefined || typeof G.Event !== 'function') return;
+      var C = function (t, i) { G.Event.call(this, t, i); for (var k in padroes) if (!(k in this)) this[k] = padroes[k]; };
+      C.prototype = Object.create(G.Event.prototype); C.prototype.constructor = C;
+      Object.defineProperty(C, 'name', { value: nome }); forca(G, nome, C);
+    }
+    subEv('TextEvent', { data: '' }); subEv('SecurityPolicyViolationEvent', { blockedURI: '', violatedDirective: '', effectiveDirective: '', originalPolicy: '', disposition: 'enforce', statusCode: 0 });
+    subEv('DeviceMotionEvent', { acceleration: null, accelerationIncludingGravity: null, rotationRate: null, interval: 0 }); subEv('DeviceOrientationEvent', { alpha: null, beta: null, gamma: null, absolute: false });
+    subEv('GamepadEvent', { gamepad: null }); subEv('FontFaceSetLoadEvent', { fontfaces: [] }); subEv('AnimationPlaybackEvent', { currentTime: null, timelineTime: null });
+
+    // ---- window ----
+    def(G, 'frameElement', null); def(G, 'closed', false); def(G, 'screenLeft', 0); def(G, 'screenTop', 0); def(G, 'orientation', 0); def(G, 'webkitURL', G.URL);
+    if (G.screen) { def(G.screen, 'availLeft', 0); def(G.screen, 'availTop', 0); }
+
+    // ---- navigator ----
+    if (nav) {
+      var lista = function (nomeLista) {
+        var a = []; Object.defineProperty(a, 'item', { value: function (i) { return a[i] || null; } }); Object.defineProperty(a, 'namedItem', { value: function () { return null; } });
+        if (nomeLista === 'plugins') Object.defineProperty(a, 'refresh', { value: function () {} });
+        return a;
+      };
+      def(nav, 'plugins', lista('plugins')); def(nav, 'mimeTypes', lista('mimeTypes')); def(nav, 'javaEnabled', function () { return false; });
+      def(nav, 'vendorSub', ''); def(nav, 'productSub', '20030107'); def(nav, 'appName', 'Netscape'); def(nav, 'appCodeName', 'Mozilla'); def(nav, 'standalone', false); def(nav, 'doNotTrack', null);
+      def(nav, 'getGamepads', function () { return []; });
+      // Service workers: não há registro nenhum e `register` falha como num navegador que o proíbe; assim o código que só
+      // quer listar ou limpar registros (getRegistrations) segue em frente em vez de quebrar com TypeError.
+      if (nav.serviceWorker === undefined) {
+        var sw = new G.EventTarget();
+        sw.controller = null; sw.oncontrollerchange = null; sw.onmessage = null; sw.onmessageerror = null; sw.onerror = null;
+        sw.ready = new Promise(function () {});
+        sw.register = function () { return Promise.reject(erroDom('Service workers are not supported in this browser.', 'SecurityError')); };
+        sw.getRegistration = function () { return Promise.resolve(undefined); };
+        sw.getRegistrations = function () { return Promise.resolve([]); };
+        sw.startMessages = function () {};
+        try { Object.defineProperty(G.ServiceWorkerContainer, Symbol.hasInstance, { value: function (x) { return x === sw; } }); } catch (e) {}
+        def(nav, 'serviceWorker', sw);
+      }
+      if (nav.mediaDevices === undefined) {
+        var md = new G.EventTarget(); md.ondevicechange = null;
+        md.enumerateDevices = function () { return Promise.resolve([]); };
+        md.getSupportedConstraints = function () { return {}; };
+        md.getUserMedia = function () { return Promise.reject(erroDom('Permission denied', 'NotAllowedError')); };
+        md.getDisplayMedia = function () { return Promise.reject(erroDom('Permission denied', 'NotAllowedError')); };
+        try { Object.defineProperty(G.MediaDevices, Symbol.hasInstance, { value: function (x) { return x === md; } }); } catch (e) {}
+        def(nav, 'mediaDevices', md);
+      }
+      if (nav.credentials === undefined) {
+        def(nav, 'credentials', { get: function () { return Promise.resolve(null); }, store: function (c) { return Promise.resolve(c); }, create: function () { return Promise.reject(erroDom('Credential creation is not supported.', 'NotSupportedError')); }, preventSilentAccess: function () { return Promise.resolve(); } });
+      }
+      if (nav.mediaSession === undefined) {
+        def(nav, 'mediaSession', { metadata: null, playbackState: 'none', setActionHandler: function () {}, setPositionState: function () {}, setCameraActive: function () {}, setMicrophoneActive: function () {} });
+      }
+    }
+  })();
+
   G.__extra = true;
 })(this);
 """#

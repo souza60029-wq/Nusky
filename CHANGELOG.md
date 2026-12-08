@@ -27,6 +27,44 @@ Os relatórios do claude.ai e do chatgpt.com mostram `Itens desenhados: 0` nos d
 
 *Nada disto foi compilado nem rodou no iPhone.* Os testes de JavaScript (`node rodar-tudo.js`) passam; o Swift só foi revisado.
 
+### Rodada 13: o crash do claude.ai achado (e corrigido); ChatGPT ainda sem causa
+
+O Diagnóstico da rodada 12 deu as duas coisas que faltavam:
+
+- **O experimento do User-Agent mostrou que a mensagem antiga mentia.** Com o iOS 18 a página de erro do claude.ai mudou de "Your
+  device's software is out of date" para "Reload to continue. If it keeps happening, check status.anthropic.com". Ou seja, o app
+  atribuía a falha ao aparelho (versão abaixo do piso) e, sem isso, o que sobra é um erro de verdade. As exceções capturadas dizem qual:
+  - `ReferenceError: Can't find variable: History` (a classe `History` não existia no ambiente);
+  - `TypeError: undefined is not an object (evaluating 'navigator.serviceWorker.getRegistrations')`.
+  O resto da lista (`#460`, `#321`, `DetermineComponentFrameRoot`, `[object Promise]`) é ruído normal do React.
+- **ChatGPT:** as exceções capturadas são só ruído (valores que o Zod passa a um método chamado `catch`, comparadores de `sort`) e
+  `Attempted to assign to readonly property`. O React segue sem montar. A causa **continua desconhecida**.
+
+O que mudou:
+
+- **`History` e mais 100 interfaces.** Existem agora `History` (os métodos `pushState`... ficam em `History.prototype` e o `history`
+  herda dela), `Location`, `Navigator`, `Screen`, `Window`, `HTMLDocument`, `DocumentType`, as interfaces de elementos SVG e HTML que
+  faltavam, as regras CSS (`CSSImportRule`...), listas (`DOMStringList`, `PluginArray`...), controladores de stream, `Cache`,
+  `CacheStorage`, eventos como `TextEvent` e `GamepadEvent`, e mais. As que o código cria com `new` (`AudioContext`,
+  `MediaRecorder`, `FontFace`, `Path2D`...) ficam de fora de propósito, para a detecção de recurso do site continuar dizendo "não tem".
+- **`navigator.serviceWorker`** (sem registro algum; `register` falha com `SecurityError`; `getRegistrations()` devolve `[]`),
+  **`navigator.mediaDevices`** (`enumerateDevices` vazio; `getUserMedia` falha com `NotAllowedError`), **`navigator.credentials`**,
+  **`navigator.mediaSession`**, `plugins`, `mimeTypes`, `javaEnabled`, `productSub`, `appName` e mais.
+- **API de histórico de verdade.** `history` era só um conjunto de funções vazias: `pushState` não fazia nada, `history.state` ficava
+  `null` e `location` nunca mudava, o que atinge todo app de página única (o ChatGPT usa React Router). Agora `pushState` e
+  `replaceState` mudam `location`, `document.URL` e a base dos pedidos relativos, guardam o estado (clonado), recusam outra origem com
+  `SecurityError` e objetos não clonáveis com `DataCloneError`; `back`, `forward` e `go` disparam `popstate` depois; trocar
+  `location.hash` cria uma entrada e dispara `hashchange`; `length` e `scrollRestoration` funcionam. 1 teste com a sequência completa.
+- **`location.pathname/search/host/...` aceitam atribuição** (não fazem nada, em vez de lançar `TypeError` em modo estrito).
+- **Diagnóstico menos ruidoso:** a captura de exceções só instrumenta o `catch` que vem logo depois do bloco de um `try` (métodos
+  chamados `catch`, como no Zod, ficavam de fora do critério antes e entravam na lista como se fossem erros).
+- **Diagnóstico: código.** Além dos módulos que o lado nativo guarda, o relatório agora guarda o texto de cada módulo (só no Diagnóstico)
+  e imprime trechos de `hydrateRoot(`, `__reactRouterContext`, `History.` e `getRegistrations`, e também trechos do próprio HTML
+  (`import("`, `__reactRouterRouteModules` e `Hydratio`): é o código de boot do ChatGPT, onde está a explicação de o React não montar.
+
+*Nada disto foi compilado nem rodou no iPhone.* `node rodar-tudo.js` passa. Mexeram em Swift: `AmbienteJS.swift`, `AmbienteJSExtra.swift`
+e `Diagnostico.swift` (JavaScript e string de busca no HTML).
+
 ### Rodada 12: claude.ai sem erro nenhum e mesmo assim a página de erro; ChatGPT sem nenhum pedido de dados
 
 O diagnóstico depois da rodada 11 mostrou:

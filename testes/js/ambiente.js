@@ -1575,7 +1575,7 @@
     // Varre o código de `i` até `lim`. As expressões dentro de `${ }` de um template também são varridas (recursão):
     // um regex com lookbehind ali dentro também precisa ser trocado.
     function varrer(i, lim) {
-      var prev = '', prevIni = -1, antesPonto = false, pilha = [], pp = [], catchNome = null, catchPos = 0;
+      var prev = '', prevIni = -1, antesPonto = false, pilha = [], pp = [], catchNome = null, catchPos = 0, fimTry = -1;
       while (i < lim) {
         var c = src.charCodeAt(i);
         if (c <= 32) { i++; continue; }
@@ -1611,7 +1611,7 @@
         }
         if (c === 39 || c === 34) { i = pularString(src, i, c); prev = 'str'; continue; }
         if (c === 96) { i = varrerTemplate(i); prev = 'str'; continue; }
-        if (c === 40) { pp.push(prev === 'catch' && !antesPonto ? { catchIni: i } : ((prev === 'if' || prev === 'while' || prev === 'for' || prev === 'with') && !antesPonto)); prev = '('; i++; continue; }
+        if (c === 40) { pp.push(prev === 'catch' && !antesPonto && fimTry >= 0 && src.slice(fimTry + 1, prevIni).trim() === '' ? { catchIni: i } : ((prev === 'if' || prev === 'while' || prev === 'for' || prev === 'with') && !antesPonto)); prev = '('; i++; continue; }
         if (c === 41) {
           var v = pp.pop(); catchNome = null;
           if (v && v.catchIni !== undefined) {
@@ -1625,10 +1625,11 @@
         if (c === 123) {
           if (catchNome !== null && src.slice(catchPos + 1, i).trim() === '') ed.push([i + 1, i + 1, '__cap(' + catchNome + ');']);
           catchNome = null;
-          pilha.push(prev === 'static' && !antesPonto ? { ini: prevIni, abre: i } : null); prev = '{'; i++; continue; }
+          pilha.push(prev === 'static' && !antesPonto ? { ini: prevIni, abre: i } : (prev === 'try' && !antesPonto ? 'try' : null)); prev = '{'; i++; continue; }
         if (c === 125) {
           var e = pilha.pop();
-          if (e) { ed.push([e.ini, e.abre + 1, 'static __nsb' + (k++) + '=(()=>{']); ed.push([i, i + 1, '})();']); }
+          fimTry = e === 'try' ? i : -1;
+          if (e && e.ini !== undefined) { ed.push([e.ini, e.abre + 1, 'static __nsb' + (k++) + '=(()=>{']); ed.push([i, i + 1, '})();']); }
           prev = '}'; i++; continue;
         }
         if (ehIdent(c)) {
@@ -1692,6 +1693,7 @@
     }
   }
   function preparar(r, texto) {
+    if (capturarExc) r.fonte = texto;
     try {
       var t = transformarModulo(texto);
       r.fn = avaliarModulo(t.codigo, r.url);
@@ -2008,8 +2010,8 @@
   var loc = new URL(pagina.href);
   var localizacao = {
     get href() { return loc.href; }, set href(v) { G.__navegar && G.__navegar(String(v)); },
-    get protocol() { return loc.protocol; }, get host() { return loc.host; }, get hostname() { return loc.hostname; }, get port() { return loc.port; },
-    get pathname() { return loc.pathname; }, get search() { return loc.search; }, get hash() { return loc.hash; }, set hash(v) { loc.hash = v ? (String(v).charAt(0) === '#' ? v : '#' + v) : ''; },
+    get protocol() { return loc.protocol; }, set protocol(v) {}, get host() { return loc.host; }, set host(v) {}, get hostname() { return loc.hostname; }, set hostname(v) {}, get port() { return loc.port; }, set port(v) {},
+    get pathname() { return loc.pathname; }, set pathname(v) {}, get search() { return loc.search; }, set search(v) {}, get hash() { return loc.hash; }, set hash(v) { var u = new URL(loc.href); u.hash = v ? (String(v).charAt(0) === '#' ? String(v) : '#' + v) : ''; if (u.href === loc.href) return; var antes = loc.href; novaEntrada(null, u.href, false); aviso_hash(antes); },
     get origin() { return loc.origin; },
     assign: nada, replace: nada, reload: nada, toString: function () { return loc.href; }, ancestorOrigins: []
   };
@@ -2128,7 +2130,41 @@
       if (!mx && !mn && !/hover:\s*none|pointer:\s*coarse/.test(q)) m = false; }
     return { matches: m, media: q, onchange: null, addListener: nada, removeListener: nada, addEventListener: nada, removeEventListener: nada, dispatchEvent: function () { return true; } };
   };
-  G.history = { pushState: nada, replaceState: nada, back: nada, forward: nada, go: nada, state: null, length: 1, scrollRestoration: 'auto' };
+  // ---------- histórico ----------
+  // pushState/replaceState mudam a URL do documento (location, document.URL e a base dos pedidos relativos) e guardam o estado;
+  // back/forward/go e a troca do hash disparam popstate/hashchange depois, como o navegador. Apps de página única (React Router)
+  // vivem disso. Antes era tudo um no-op: `history.state` ficava sempre null e `location` nunca mudava.
+  var hist = { e: [{ url: pagina.href, estado: null }], i: 0, rest: 'auto' };
+  function urlDoDocumento(h) { pagina.href = h; loc = new URL(h); }
+  function novaEntrada(estado, url, trocar) {
+    var alvo = (url === undefined || url === null) ? pagina.href : resolver(String(url), pagina.href), o = null;
+    try { o = alvo === null ? null : new URL(alvo); } catch (e) {}
+    if (!o || o.origin !== loc.origin) throw new G.DOMException("A history state object with URL '" + url + "' cannot be created in a document with origin '" + loc.origin + "' and URL '" + loc.href + "'.", 'SecurityError');
+    var copia = null;
+    if (estado !== undefined && estado !== null) { try { copia = G.structuredClone(estado); } catch (e) { throw new G.DOMException('The object can not be cloned.', 'DataCloneError'); } }
+    if (trocar) hist.e[hist.i] = { url: alvo, estado: copia };
+    else { hist.e.length = hist.i + 1; hist.e.push({ url: alvo, estado: copia }); hist.i = hist.e.length - 1; }
+    urlDoDocumento(alvo);
+  }
+  function aviso_hash(antes) {
+    G.setTimeout(function () { var h = new Event('hashchange'); h.oldURL = antes; h.newURL = loc.href; disparar(G, h); }, 0);
+  }
+  function irNoHistorico(delta) {
+    if (!delta || hist.i + delta < 0 || hist.i + delta >= hist.e.length) return;
+    G.setTimeout(function () {
+      var alvo = hist.i + delta; if (alvo < 0 || alvo >= hist.e.length) return;
+      var antes = loc.href, en = hist.e[alvo]; hist.i = alvo; urlDoDocumento(en.url);
+      var ev = new Event('popstate'); ev.state = en.estado; disparar(G, ev);
+      if (antes !== loc.href && antes.split('#')[0] === loc.href.split('#')[0]) { var h = new Event('hashchange'); h.oldURL = antes; h.newURL = loc.href; disparar(G, h); }
+    }, 0);
+  }
+  G.history = {
+    pushState: function (s, t, u) { novaEntrada(s, u, false); },
+    replaceState: function (s, t, u) { novaEntrada(s, u, true); },
+    back: function () { irNoHistorico(-1); }, forward: function () { irNoHistorico(1); }, go: function (n) { irNoHistorico(Number(n) || 0); },
+    get state() { return hist.e[hist.i].estado; }, get length() { return hist.e.length; },
+    get scrollRestoration() { return hist.rest; }, set scrollRestoration(v) { if (v === 'auto' || v === 'manual') hist.rest = v; }
+  };
   G.crypto = {
     getRandomValues: function (a) { for (var i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 4294967296); return a; },
     randomUUID: function () { return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) { var r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); }); },
@@ -2380,7 +2416,21 @@
     var globais = Object.keys(G).filter(function (k) { return /^(__reactRouter|__remix|__staticRouter|__NEXT|__vite|__oai|__STATSIG|__remixContext)/i.test(k); });
     l.push('Variáveis globais do framework: ' + (globais.length ? globais.slice(0, 12).join(', ') : 'nenhuma'));
     l.push('document.readyState: ' + doc.readyState);
-    if (capturarExc) { l.push('Exceções capturadas nos try/catch do app (React e roteador): ' + capturadas.length); capturadas.slice(0, 40).forEach(function (c) { l.push('  ' + c); }); }
+    if (capturarExc) {
+      l.push('Exceções capturadas nos try/catch do app (React e roteador): ' + capturadas.length); capturadas.slice(0, 40).forEach(function (c) { l.push('  ' + c); });
+      // Trechos de código dos módulos baixados (só no Diagnóstico): para ler a regra que o site usa.
+      var ks = Object.keys(modulos), achou = 0;
+      ['hydrateRoot(', '__reactRouterContext', 'History.', 'getRegistrations'].forEach(function (termo) {
+        var n = 0;
+        for (var a = 0; a < ks.length && n < 2; a++) {
+          var r = modulos[ks[a]]; if (!r.fonte) continue;
+          var p = r.fonte.indexOf(termo); if (p < 0) continue;
+          n++; achou++;
+          l.push('Código "' + termo + '" em ' + String(r.url).slice(-70) + ':'); l.push('  ' + r.fonte.slice(Math.max(0, p - 320), p + termo.length + 280).replace(/\s+/g, ' '));
+        }
+        if (!n) l.push('Código "' + termo + '": não achei nos módulos');
+      });
+    }
     return l.join('\n');
   };
   G.__estatisticas = function () { return JSON.stringify({ executados: estat.executados, ignorados: estat.ignorados, bloqueados: estat.bloqueados, timers: execTimers, pendentes: pendentes, vivo: vivo }); };

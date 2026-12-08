@@ -37,4 +37,8 @@ ok(ctx.__modernizar('try { null.x } catch (e) { }', false, true).indexOf('{__cap
 ok(ctx.__modernizar('try {} catch ({ message }) { }', false, true).indexOf('__cap') < 0 && ctx.__modernizar('try {} catch { }', false, true).indexOf('__cap') < 0, 'captura: catch com desestruturação ou sem nome fica como está');
 ok(ctx.__modernizar('function f(){ return 1 }', false, false) === 'function f(){ return 1 }', 'sem captura nada muda');
 ok(parseia(ctx.__modernizar('var a=(function(){ try { throw 1 } catch (e) { return /(?<=a)b/.test("ab") } })()', false, true)) , 'captura junto com a troca de regex continua gerando código válido');
+// Captura: método chamado "catch" (como no Zod) não é um try/catch e não pode ser instrumentado.
+ok(ctx.__modernizar('class Z { catch(e) { return e; } } try { a(); } catch (e) { b(); }', false, true).split('__cap(').length - 1 === 1, 'captura: só o catch depois de um try é instrumentado, não o método chamado catch');
+ok(ctx.__modernizar('const o = { catch(v) { return v; } }; o.catch(1);', false, true) === 'const o = { catch(v) { return v; } }; o.catch(1);', 'captura: objeto com método catch fica igual');
+ok(ctx.__modernizar('try { a(); } finally { c(); } try { a(); }\n catch (err) { x(); }', false, true).indexOf('{ __cap(err);') >= 0 || ctx.__modernizar('try { a(); } finally { c(); } try { a(); }\n catch (err) { x(); }', false, true).indexOf('__cap(err);') >= 0, 'captura: catch em outra linha, logo depois do try, é instrumentado');
 console.log(falhas ? 'FALHAS: ' + falhas : 'TUDO OK'); process.exit(falhas ? 1 : 0);

@@ -676,6 +676,8 @@ enum DiagnosticoJS {
                 linhas.append("PENDÊNCIAS no fim da espera:")
                 for l in pendencias.split(separator: "\n", omittingEmptySubsequences: true) { linhas.append("  " + l) }
             }
+            linhas.append("TRECHOS DO HTML (código de boot que vem dentro da página):")
+            for l in trechosDoHTML(html, termos: ["import(\"", "__reactRouterRouteModules", "Hydratio"], max: 2, antes: 160, depois: 520) { linhas.append("  " + l) }
             if !trechos.isEmpty {
                 linhas.append("TRECHOS DE CÓDIGO (busca nos scripts baixados):")
                 for l in trechos.split(separator: "\n", omittingEmptySubsequences: true) { linhas.append("  " + l) }
@@ -715,6 +717,32 @@ enum DiagnosticoJS {
         linhas.append(inicioDoCorpo(final, limite: 1200))
 
         return linhas.joined(separator: "\n")
+    }
+
+    /// Trechos do HTML da página ao redor de cada termo (o código de boot que vem dentro do próprio HTML, por exemplo o `import(...)`
+    /// que carrega o arquivo de entrada do app). Até `max` ocorrências por termo; quebras de linha viram espaço.
+    private static func trechosDoHTML(_ html: String, termos: [String], max: Int, antes: Int, depois: Int) -> [String] {
+        let ns = html as NSString
+        var saida: [String] = []
+        for termo in termos {
+            var achados = 0
+            var busca = NSRange(location: 0, length: ns.length)
+            while achados < max {
+                let r = ns.range(of: termo, options: [], range: busca)
+                if r.location == NSNotFound { break }
+                let ini = Swift.max(0, r.location - antes)
+                let fim = Swift.min(ns.length, r.location + r.length + depois)
+                let texto = ns.substring(with: NSRange(location: ini, length: fim - ini))
+                    .replacingOccurrences(of: "\n", with: " ")
+                saida.append("\"\(termo)\" no HTML (posição \(r.location) de \(ns.length)):")
+                saida.append("  " + texto)
+                achados += 1
+                let proximo = r.location + r.length
+                busca = NSRange(location: proximo, length: ns.length - proximo)
+            }
+            if achados == 0 { saida.append("\"\(termo)\": não há no HTML") }
+        }
+        return saida
     }
 
     private static func trecho(de texto: String, padrao: String, limite: Int) -> String {

@@ -234,6 +234,41 @@ ev(`
   })()`), ['a.txt', 5, 'text/plain', true, true, 3, ['x=9', 'arq=blob', 'outro=novo.txt'], 'x,arq,outro', ['9'], true], 'File e FormData: nome, iteração, getAll, set na mesma posição');
   ok((await rodar(`var r = new Response('a=1&b=dois', { headers: { 'content-type': 'application/x-www-form-urlencoded' } }); var f = await r.formData(); return f.get('b');`)) === 'dois', 'Response.formData() lê application/x-www-form-urlencoded');
 
+  // ---------- interfaces e navigator (rodada 13) ----------
+  ok(ev('typeof History === "function" && history instanceof History && typeof History.prototype.pushState === "function" && location instanceof Location && navigator instanceof Navigator && screen instanceof Screen && window instanceof Window && document instanceof HTMLDocument'), 'History, Location, Navigator, Screen, Window e HTMLDocument existem e reconhecem os objetos');
+  igual(ev(`(function () {
+    var r = [], orig = History.prototype.pushState;
+    History.prototype.pushState = function (s, t, u) { r.push('remendado:' + u); return orig.apply(this, arguments); };
+    history.pushState({ a: 1 }, '', '/nova');
+    History.prototype.pushState = orig;
+    history.replaceState({ b: 2 }, '', '/outra'); r.push(history.state.b, location.pathname, history.length === 2);
+    return r;
+  })()`), ['remendado:/nova', 2, '/outra', true], 'quem remenda History.prototype.pushState vale; pushState/replaceState seguem funcionando');
+  ok(await espera(ev('navigator.serviceWorker.getRegistrations().then(function (a) { return Array.isArray(a) && a.length === 0; })')) === true, 'navigator.serviceWorker.getRegistrations() devolve lista vazia');
+  ok(await espera(ev('navigator.serviceWorker.register("/sw.js").then(function () { return "ok"; }, function (e) { return e.name; })')) === 'SecurityError', 'serviceWorker.register falha com SecurityError');
+  ok(await espera(ev('navigator.mediaDevices.enumerateDevices().then(function (a) { return a.length; })')) === 0, 'mediaDevices.enumerateDevices() devolve lista vazia');
+  ok(await espera(ev('navigator.mediaDevices.getUserMedia({audio: true}).then(function () { return "ok"; }, function (e) { return e.name; })')) === 'NotAllowedError', 'getUserMedia falha com NotAllowedError');
+  ok(ev('navigator.plugins.length === 0 && navigator.javaEnabled() === false && navigator.productSub === "20030107" && navigator.appName === "Netscape"'), 'navigator: plugins, javaEnabled, productSub, appName');
+  ok(ev('document.createElementNS("http://www.w3.org/2000/svg", "circle") instanceof SVGCircleElement && !(document.createElement("div") instanceof SVGCircleElement)'), 'SVGCircleElement reconhece só círculos SVG');
+  ok(ev('new TextEvent("textInput", {data: "x"}).data === "x" && new GamepadEvent("gamepadconnected") instanceof Event'), 'TextEvent e GamepadEvent');
+
+  // ---------- histórico de verdade ----------
+  igual(await rodar(`
+    var log = [];
+    window.addEventListener('popstate', function (e) { log.push('pop:' + JSON.stringify(e.state) + '@' + location.pathname); });
+    window.addEventListener('hashchange', function (e) { log.push('hash:' + e.newURL.split('/').pop()); });
+    history.pushState({ n: 1 }, '', '/a?x=1#h'); history.pushState({ n: 2 }, '', '/b');
+    var info = [location.pathname + location.search + location.hash, document.URL, history.length, history.state.n, history.state === history.state];
+    var erro; try { history.pushState(null, '', 'https://outro.com/x'); } catch (e) { erro = e.name; }
+    var estranho; try { history.pushState(function () {}, '', '/c'); } catch (e) { estranho = e.name; }
+    history.back(); await new Promise(function (r) { setTimeout(r, 5); });
+    history.go(-1); await new Promise(function (r) { setTimeout(r, 5); });
+    history.forward(); await new Promise(function (r) { setTimeout(r, 5); });
+    location.hash = 'topo'; await new Promise(function (r) { setTimeout(r, 5); });
+    history.scrollRestoration = 'manual';
+    return [info, erro, estranho, log, location.hash, history.length, history.scrollRestoration, new URL('rel', document.URL).pathname];
+  `), [['/b', 'https://site.com/b', 4, 2, true], 'SecurityError', 'DataCloneError', ['pop:{"n":1}@/a', 'pop:{"b":2}@/outra', 'pop:{"n":1}@/a', 'hash:a?x=1#topo'], '#topo', 4, 'manual', '/rel'], 'history: pushState/replaceState/back/forward/go, popstate, hashchange, SecurityError e DataCloneError');
+
   // ---------- diagnóstico de pendências ----------
   const pend = ev('__pendencias()');
   ok(/React: /.test(pend) && /Pedidos de dados feitos/.test(pend) && /document\.readyState: /.test(pend) && /Pedidos de rede sem resposta: \d+/.test(pend) && /Módulos não concluídos: \d+ de \d+/.test(pend) && /Temporizadores na fila: \d+/.test(pend), '__pendencias lista pedidos, módulos e temporizadores');
