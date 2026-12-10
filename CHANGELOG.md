@@ -27,6 +27,64 @@ Os relatórios do claude.ai e do chatgpt.com mostram `Itens desenhados: 0` nos d
 
 *Nada disto foi compilado nem rodou no iPhone.* Os testes de JavaScript (`node rodar-tudo.js`) passam; o Swift só foi revisado.
 
+### Rodada 15: a variante "shell" do claude.ai e uma rede que falha de vez em quando
+
+Este Diagnóstico ainda é do build anterior (não traz as seções novas da rodada 14), mas mostra duas coisas novas:
+
+- **claude.ai passou a servir outra variante da página** (`data-document-variant="shell"`, 476 KB em vez de 2,8 MB, CSS dentro de
+  `template#core-sheets`). Ela quebra logo nos scripts do começo com `Can't find variable: FontFace` (duas vezes) e
+  `Can't find variable: onerror`; o módulo de entrada (`shared-960`) morre com "Right side of assignment cannot be destructured" e os
+  outros 15 módulos ficam em "baixando/lendo" para sempre, então o app nem começa. Também aparece `undefined is not an object
+  (evaluating 'z.falls')` num script do começo, provavelmente consequência do `FontFace` que faltou.
+- **ChatGPT:** desta vez os 32 módulos nem terminaram de carregar: um pedido (`399565...js`) ficou sem resposta e `document.readyState`
+  seguiu em `loading`. Nas rodadas anteriores todos carregavam, então é rede móvel instável, e o Nusky desistia no primeiro erro.
+
+O que mudou:
+
+- **Rede com nova tentativa** (`JSRodador.swift`). Um `GET` que falha por motivo passageiro (tempo esgotado, conexão perdida, não achou
+  o servidor, falha de TLS) agora é tentado de novo até 2 vezes (15 s cada) antes de entregar o erro ao JavaScript. Um módulo que falha
+  uma vez derruba o app inteiro.
+- **`FontFace`** (construtor com `load()`, `loaded`, `status` e os campos de descritor) e **`document.fonts` persistente**: antes cada
+  acesso devolvia um objeto novo e sem `add`/`delete`/`has`; agora é um conjunto único (`add`, `delete`, `clear`, `has`, `size`,
+  `forEach`, iteração, `ready`, `load`, `check`, `status`, eventos). As fontes da web não são usadas pelo motor: entram como carregadas.
+- **Os 120 manipuladores globais** (`onerror`, `onload`, `onmessage`, `onpopstate`, `onresize`...) existem em `window` valendo `null`, e
+  alguns em `document`. Antes `onerror` sozinho dava ReferenceError.
+- **Cache Storage** (`window.caches`) na memória: `open`, `has`, `delete`, `keys`, `match`, e no `Cache` `put`, `add`, `addAll`, `match`,
+  `matchAll`, `delete`, `keys`.
+- Mais propriedades de `window` (`event`, `external`, `clientInformation`, `styleMedia`, `menubar`..., `find`, `stop`) e de `document`
+  (`doctype`, `anchors`, `embeds`, `plugins`, `webkitHidden`...). 3 testes novos.
+
+*Nada disto foi compilado nem rodou no iPhone.* `node rodar-tudo.js` passa. Mexeram em Swift: `JSRodador.swift` (nova tentativa de
+rede) e `AmbienteJSExtra.swift` (JavaScript).
+
+### Rodada 14: o claude.ai já desenha tela; o erro que o derruba aparece no relatório; ChatGPT ainda não monta
+
+O Diagnóstico depois da rodada 13 trouxe progresso e novas pistas:
+
+- **claude.ai desenha interface de verdade.** O relatório lista o banner "Configurações de cookies" (Personalizar / Rejeitar / Aceitar)
+  e, abaixo dele, ainda a página "This page ran into a problem" (agora com o texto "Reload to continue", sem culpar o aparelho). O
+  `History`, o `serviceWorker` e o i18n não aparecem mais entre os erros. O que sobrou de exceção capturada foi **`TypeError: Attempted to
+  assign to readonly property`** (função `rX`), e logo depois vêm as mensagens `DetermineComponentFrameRoot` do React, que ele só
+  gera quando está montando a pilha de componentes de um erro que acabou de capturar: é esse erro que derruba a tela. A varredura
+  de propriedades somente leitura do ambiente não achou nada suspeito (as que existem também são somente leitura no navegador), então
+  é preciso ver o código. Há também um pedido que nunca respondeu (`GET https://s-cdn.anthropic.com/s.js`) e um temporizador
+  `file_failed` armado; ainda não se sabe se têm relação.
+- **ChatGPT.** O HTML mostra o boot: o script de módulo termina com `window.__reactRouterRouteModules = {...}; import("/cdn/assets/startup-v2/
+  optimized/assets/685809.5cb883c6a6.js")` (o arquivo de entrada) e os dados chegam por `__reactRouterContext.streamController.enqueue`.
+  Os 35 módulos carregam e rodam, mas o React não monta e nenhum pedido de dados é feito. O único erro capturado perto do início é o
+  mesmo `readonly property` (função `Gk2I`). Um temporizador `function o(){!c&&m()&&(window.clearTimeout(g),q())}` aguarda uma condição `m()`.
+
+O que mudou (tudo de Diagnóstico, para o próximo relatório trazer a causa):
+
+- Cada exceção capturada agora traz **arquivo:linha:coluna** (quando o motor informa) e **o trecho do código ao redor**, e o relatório
+  procura **a definição da função do topo da pilha** (`rX`, `Gk2I`...) nos módulos baixados, ignorando o ruído do React.
+- Busca de código nos módulos com contexto próprio: `clearTimeout(g),q())` (o gate do ChatGPT, com 1100 caracteres antes),
+  `hydrateRoot`, `file_failed` e `History.`.
+- Pedidos sem resposta mostram **há quanto tempo esperam** e módulos com erro mostram **o erro**.
+- Teste novo (`teste_compat2.js`) cobre o trecho e a procura de definição.
+
+*Nada disto foi compilado nem rodou no iPhone.* `node rodar-tudo.js` passa. Só `AmbienteJS.swift` mudou nesta rodada (JavaScript do relatório).
+
 ### Rodada 13: o crash do claude.ai achado (e corrigido); ChatGPT ainda sem causa
 
 O Diagnóstico da rodada 12 deu as duas coisas que faltavam:

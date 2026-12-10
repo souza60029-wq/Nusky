@@ -1042,7 +1042,7 @@
   var pedidos = {}, proxPedido = 1, pendentes = 0, falhasRede = 0, histRede = [];
   function pedir(url, metodo, cab, corpo, ok, falha, guardar) {
     var id = proxPedido++; pendentes++;
-    pedidos[id] = { ok: ok, falha: falha, url: String(url), metodo: String(metodo || 'GET') };
+    pedidos[id] = { ok: ok, falha: falha, url: String(url), metodo: String(metodo || 'GET'), t0: Date.now() };
     if (bloqueado(url)) { estat.bloqueados++; agendar(function () { G.__resposta(id, 204, '{}', '', ''); }, 0, [], false); return id; }
     try { G.__pedir(id, String(url), String(metodo || 'GET'), JSON.stringify(cab || {}), corpo == null ? '' : String(corpo), !!guardar); }
     catch (e) { delete pedidos[id]; pendentes--; falha(e); }
@@ -1561,14 +1561,48 @@
   // exceção que o app engoliu. É assim que se vê o erro por trás de uma "página de erro" do próprio site.
   var capturarExc = !!(G.__pagina && G.__pagina.capturar), capturadas = [], vistasCap = Object.create(null);
   function alvoDeCaptura(cod) { return capturarExc && typeof cod === 'string' && /getDerivedStateFromError|componentDidCatch|__reactRouter/.test(cod); }
+  var fontesAv = Object.create(null), capNomes = [];
+  G.__fontesAv = fontesAv;
+  // Trecho do código avaliado ao redor de linha:coluna (o código instrumentado, para as colunas baterem).
+  function trechoEm(url, linha, coluna) {
+    var f = fontesAv[url]; if (!f || !(linha >= 1)) return '';
+    var ini = 0, n = linha - 1, p;
+    while (n > 0) { p = f.indexOf('\n', ini); if (p < 0) return ''; ini = p + 1; n--; }
+    var col = Math.max(0, (coluna || 1) - 1);
+    return f.slice(ini + Math.max(0, col - 170), ini + col + 90).replace(/\s+/g, ' ');
+  }
   G.__cap = function (e) {
     try {
       var msg = e && e.message !== undefined ? (e.name || 'Error') + ': ' + e.message : String(e);
       msg = msg.slice(0, 240); if (vistasCap[msg] || capturadas.length >= 60) return; vistasCap[msg] = 1;
       var pilha = e && typeof e.stack === 'string' ? ' | ' + e.stack.split('\n').slice(0, 3).join(' « ').slice(0, 260) : '';
-      capturadas.push((Date.now() - inicioMs) + ' ms: ' + msg + pilha);
+      var onde = '', nome = '';
+      if (e && typeof e.stack === 'string') {
+        var fr = e.stack.split('\n').slice(0, 4);
+        for (var k = 0; k < fr.length; k++) { var mm = /^\s*([A-Za-z_$][\w$]*)@/.exec(fr[k]); if (mm && fr[k].indexOf('[native code]') < 0) { nome = mm[1]; break; } }
+      }
+      if (e && e.line !== undefined) {
+        onde = ' @' + String(e.sourceURL || '').slice(-44) + ':' + e.line + ':' + e.column;
+        if (capturadas.length < 14) { var t = trechoEm(e.sourceURL, e.line, e.column); if (t) onde += ' => ' + t; }
+      }
+      capNomes.push(nome);
+      capturadas.push((Date.now() - inicioMs) + ' ms: ' + msg + onde + pilha);
     } catch (x) {}
   };
+  // Onde está definida uma função minificada (procura "nome=(function", "function nome(" etc. nos módulos baixados).
+  function definicao(nome) {
+    var padroes = [nome + '=(function', nome + '=(async function', nome + '=(()', nome + '=(async', nome + '=function', 'function ' + nome + '(', 'function* ' + nome + '(', nome + '=async', ',' + nome + '=(', ' ' + nome + '=(('];
+    var ks = Object.keys(modulos);
+    for (var a = 0; a < ks.length; a++) {
+      var r = modulos[ks[a]]; if (!r.fonte) continue;
+      for (var b = 0; b < padroes.length; b++) {
+        var p = r.fonte.indexOf(padroes[b]); if (p < 0) continue;
+        return String(r.url).slice(-60) + ' (pos ' + p + '): ' + r.fonte.slice(p, p + 700).replace(/\s+/g, ' ');
+      }
+    }
+    return '';
+  }
+  var RUIDO_CAP = /Minified React error #(460|321)|DetermineComponentFrameRoot|\[object Promise\]|Right side of assignment|^\d+ ms: Error:\s*(\||$)/;
   function modernizar(src, estrito, capturar) {
     if (!capturar && !/static\s*\{/.test(src) && !/\(\?<[=!]/.test(src) && !/\/[dgimsuy]*v[dgimsuy]*(?![\w$])/.test(src)) return src;
     var n = src.length, ed = [], k = 0;
@@ -1670,6 +1704,7 @@
     if (alvoDeCaptura(codigo)) {
       var inst = modernizar(codigo, false, true);
       if (inst !== codigo) {
+        fontesAv[url] = inst;
         try { return (0, eval)(inst + '\n//# sourceURL=' + url); }
         catch (e0) { if (!(e0 instanceof SyntaxError) && !erroDeLeitura(e0 && e0.message || e0)) throw e0; }
       }
@@ -2391,11 +2426,13 @@
   G.__pendencias = function () {
     var l = [], ped = Object.keys(pedidos).map(function (k) { return pedidos[k]; });
     l.push('Pedidos de rede sem resposta: ' + ped.length);
-    ped.slice(0, 15).forEach(function (p) { l.push('  ' + p.metodo + ' ' + String(p.url).slice(0, 170)); });
+    ped.slice(0, 15).forEach(function (p) { l.push('  ' + p.metodo + ' ' + String(p.url).slice(0, 170) + '  (esperando há ' + (Date.now() - p.t0) + ' ms)'); });
     var todos = Object.keys(modulos).map(function (k) { return modulos[k]; }), abertos = todos.filter(function (r) { return r.estado < 3; });
     l.push('Módulos não concluídos: ' + abertos.length + ' de ' + todos.length + ' (estado 1 baixando/lendo, 2 executando)');
     abertos.slice(0, 15).forEach(function (r) { l.push('  estado ' + r.estado + ' ' + String(r.url).slice(0, 170)); });
-    l.push('Módulos com erro: ' + todos.filter(function (r) { return r.estado === 4; }).length);
+    var comErro = todos.filter(function (r) { return r.estado === 4; });
+    l.push('Módulos com erro: ' + comErro.length);
+    comErro.slice(0, 8).forEach(function (r) { l.push('  ' + String(r.url).slice(-90) + ': ' + (r.erro && r.erro.message || r.erro)); });
     var agoraT = vivo ? Date.now() : agora;
     l.push('Temporizadores na fila: ' + fila.length);
     fila.slice().sort(function (a, b) { return a.due - b.due; }).slice(0, 12).forEach(function (t) {
@@ -2418,15 +2455,22 @@
     l.push('document.readyState: ' + doc.readyState);
     if (capturarExc) {
       l.push('Exceções capturadas nos try/catch do app (React e roteador): ' + capturadas.length); capturadas.slice(0, 40).forEach(function (c) { l.push('  ' + c); });
+      // Quem lançou: procura a definição de cada função (do topo da pilha) dos erros que não são ruído do React.
+      var jaFoi = Object.create(null), feitos = 0;
+      capturadas.forEach(function (c, i) {
+        var nome = capNomes[i]; if (!nome || jaFoi[nome] || feitos >= 4 || RUIDO_CAP.test(c)) return;
+        jaFoi[nome] = 1; feitos++;
+        var d = definicao(nome); l.push('Definição de ' + nome + ' (função do erro "' + c.split(': ').slice(1).join(': ').slice(0, 70) + '"): ' + (d || 'não achei nos módulos'));
+      });
       // Trechos de código dos módulos baixados (só no Diagnóstico): para ler a regra que o site usa.
       var ks = Object.keys(modulos), achou = 0;
-      ['hydrateRoot(', '__reactRouterContext', 'History.', 'getRegistrations'].forEach(function (termo) {
-        var n = 0;
+      [['clearTimeout(g),q())', 1100, 300], ['hydrateRoot', 260, 420], ['file_failed', 420, 260], ['History.', 200, 200]].forEach(function (par) {
+        var termo = par[0], n = 0;
         for (var a = 0; a < ks.length && n < 2; a++) {
           var r = modulos[ks[a]]; if (!r.fonte) continue;
           var p = r.fonte.indexOf(termo); if (p < 0) continue;
           n++; achou++;
-          l.push('Código "' + termo + '" em ' + String(r.url).slice(-70) + ':'); l.push('  ' + r.fonte.slice(Math.max(0, p - 320), p + termo.length + 280).replace(/\s+/g, ' '));
+          l.push('Código "' + termo + '" em ' + String(r.url).slice(-70) + ':'); l.push('  ' + r.fonte.slice(Math.max(0, p - par[1]), p + termo.length + par[2]).replace(/\s+/g, ' '));
         }
         if (!n) l.push('Código "' + termo + '": não achei nos módulos');
       });

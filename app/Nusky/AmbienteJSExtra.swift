@@ -1728,6 +1728,96 @@ extension AmbienteJS {
     }
   })();
 
+  // ---------- globais do navegador que ainda faltavam (rodada 15) ----------
+  // O claude.ai (variante "shell") quebrava logo no começo com "Can't find variable: FontFace" e "Can't find variable: onerror":
+  // `onerror`, `onload`... existem como propriedades da janela (valendo null) e `FontFace` é construtor de todo navegador.
+  (function () {
+    function ilegal() { throw new TypeError('Illegal constructor'); }
+    var doc = G.document, nav = G.navigator;
+
+    // ---- manipuladores de evento globais (window.onerror, window.onload...) ----
+    ('onabort onafterprint onanimationend onanimationiteration onanimationstart onbeforeprint onbeforeunload onblur oncanplay oncanplaythrough onchange onclick onclose oncontextmenu ondblclick ' +
+     'ondevicemotion ondeviceorientation ondrag ondragend ondragenter ondragleave ondragover ondragstart ondrop ondurationchange onemptied onended onerror onfocus onfocusin onfocusout ' +
+     'ongotpointercapture onhashchange oninput oninvalid onkeydown onkeypress onkeyup onlanguagechange onload onloadeddata onloadedmetadata onloadstart onlostpointercapture onmessage ' +
+     'onmessageerror onmousedown onmouseenter onmouseleave onmousemove onmouseout onmouseover onmouseup onoffline ononline onorientationchange onpagehide onpageshow onpause onplay onplaying ' +
+     'onpointercancel onpointerdown onpointerenter onpointerleave onpointermove onpointerout onpointerover onpointerup onpopstate onprogress onratechange onrejectionhandled onreset onresize ' +
+     'onscroll onsearch onseeked onseeking onselect onstalled onstorage onsubmit onsuspend ontimeupdate ontoggle ontouchcancel ontouchend ontouchmove ontouchstart ontransitionend ' +
+     'onunhandledrejection onunload onvolumechange onwaiting onwheel onselectionchange onbeforeinput onauxclick onsecuritypolicyviolation onslotchange onformdata onwebkitanimationend onwebkittransitionend')
+      .split(' ').forEach(function (n) { if (!(n in G)) Object.defineProperty(G, n, { value: null, writable: true, configurable: true, enumerable: true }); });
+    if (doc) ('onvisibilitychange onreadystatechange onfullscreenchange onselectionchange onfreeze onresume onpointerlockchange onscroll onclick onkeydown onkeyup onkeypress oninput onchange onfocus onblur onsubmit onload onerror onpaste onbeforeinput').split(' ')
+      .forEach(function (n) { if (!(n in doc)) { try { Object.defineProperty(doc, n, { value: null, writable: true, configurable: true, enumerable: true }); } catch (e) {} } });
+
+    // ---- outras propriedades da janela ----
+    def(G, 'event', undefined); def(G, 'defaultStatus', ''); def(G, 'external', { AddSearchProvider: function () {}, IsSearchProviderInstalled: function () { return 0; } });
+    def(G, 'clientInformation', nav); def(G, 'applicationCache', null); def(G, 'styleMedia', { type: 'screen', matchMedium: function (m) { return G.matchMedia ? G.matchMedia(m).matches : false; } });
+    ['menubar', 'toolbar', 'statusbar', 'scrollbars', 'locationbar', 'personalbar'].forEach(function (n) { def(G, n, { visible: true }); });
+    def(G, 'find', function () { return false; }); def(G, 'stop', function () {}); def(G, 'captureEvents', function () {}); def(G, 'releaseEvents', function () {});
+
+    // ---- FontFace e document.fonts (conjunto único, com add/delete/has) ----
+    // O motor não usa fontes da web; as faces entram como "carregadas" para o código que espera por elas seguir em frente.
+    if (G.FontFace === undefined) {
+      var FF = function FontFace(familia, origem, d) {
+        if (!(this instanceof FontFace)) throw new TypeError("Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+        d = d || {}; var self = this;
+        this.family = String(familia); this.style = d.style || 'normal'; this.weight = d.weight || 'normal'; this.stretch = d.stretch || 'normal'; this.unicodeRange = d.unicodeRange || 'U+0-10FFFF';
+        this.variant = d.variant || 'normal'; this.featureSettings = d.featureSettings || 'normal'; this.display = d.display || 'auto'; this.status = 'unloaded';
+        this.loaded = new Promise(function (res) { self.__res = res; });
+        this.__origem = origem;
+      };
+      FF.prototype.load = function () { this.status = 'loaded'; if (this.__res) { this.__res(this); this.__res = null; } return Promise.resolve(this); };
+      def(G, 'FontFace', FF);
+    }
+    if (doc) {
+      var faces = [], ET = G.EventTarget, conj = new ET();
+      conj.onloading = null; conj.onloadingdone = null; conj.onloadingerror = null; conj.status = 'loaded'; conj.ready = Promise.resolve(conj);
+      conj.add = function (f) { if (faces.indexOf(f) < 0) faces.push(f); return conj; };
+      conj['delete'] = function (f) { var i = faces.indexOf(f); if (i < 0) return false; faces.splice(i, 1); return true; };
+      conj.clear = function () { faces.length = 0; };
+      conj.has = function (f) { return faces.indexOf(f) >= 0; };
+      conj.forEach = function (fn, t) { faces.slice().forEach(function (f) { fn.call(t, f, f, conj); }); };
+      conj.values = function () { return faces.slice()[Symbol.iterator](); }; conj.keys = conj.values;
+      conj.entries = function () { return faces.map(function (f) { return [f, f]; })[Symbol.iterator](); };
+      conj[Symbol.iterator] = conj.values;
+      Object.defineProperty(conj, 'size', { get: function () { return faces.length; } });
+      conj.load = function () { return Promise.resolve(faces.slice()); };
+      conj.check = function () { return true; };
+      try { Object.defineProperty(G.FontFaceSet, Symbol.hasInstance, { value: function (x) { return x === conj; } }); } catch (e) {}
+      try { Object.defineProperty(doc, 'fonts', { value: conj, configurable: true, enumerable: true }); } catch (e) {}
+    }
+
+    // ---- document: o que faltava ----
+    if (doc) {
+      def(doc, 'webkitHidden', false); def(doc, 'webkitVisibilityState', 'visible'); def(doc, 'inputEncoding', 'UTF-8'); def(doc, 'xmlVersion', null); def(doc, 'xmlStandalone', false); def(doc, 'rootElement', null);
+      def(doc, 'anchors', []); def(doc, 'applets', []); def(doc, 'embeds', []); def(doc, 'plugins', []);
+      if (doc.doctype === undefined) def(doc, 'doctype', { nodeType: 10, nodeName: 'html', name: 'html', publicId: '', systemId: '' });
+    }
+
+    // ---- Cache Storage (window.caches) na memória ----
+    // Sem service worker o Safari ainda tem `caches`: código que faz caches.open(...) sem checar quebrava com TypeError.
+    if (G.caches === undefined && typeof G.Response === 'function') {
+      var chave = function (r) { if (typeof r === 'string') { try { return new G.URL(r, G.location.href).href; } catch (e) { return r; } } return (r && r.url) || String(r); };
+      var mkCache = function () {
+        var e = [], c = {};
+        c.put = function (req, res) { var k = chave(req); e = e.filter(function (x) { return x.k !== k; }); e.push({ k: k, r: res.clone ? res.clone() : res }); return Promise.resolve(); };
+        c.add = function (req) { return G.fetch(req).then(function (res) { if (!res.ok) throw new TypeError('Request failed'); return c.put(req, res); }); };
+        c.addAll = function (reqs) { return Promise.all(Array.prototype.map.call(reqs, c.add)); };
+        c.match = function (req) { var k = chave(req), x = e.filter(function (y) { return y.k === k; })[0]; return Promise.resolve(x ? x.r.clone() : undefined); };
+        c.matchAll = function (req) { var k = req === undefined ? null : chave(req); return Promise.resolve(e.filter(function (y) { return k === null || y.k === k; }).map(function (y) { return y.r.clone(); })); };
+        c['delete'] = function (req) { var k = chave(req), n = e.length; e = e.filter(function (x) { return x.k !== k; }); return Promise.resolve(e.length !== n); };
+        c.keys = function () { return Promise.resolve(e.map(function (x) { return new G.Request(x.k); })); };
+        return c;
+      };
+      var guardado = Object.create(null), cs = {};
+      cs.open = function (n) { n = String(n); return Promise.resolve(guardado[n] || (guardado[n] = mkCache())); };
+      cs.has = function (n) { return Promise.resolve(String(n) in guardado); };
+      cs['delete'] = function (n) { n = String(n); var t = n in guardado; delete guardado[n]; return Promise.resolve(t); };
+      cs.keys = function () { return Promise.resolve(Object.keys(guardado)); };
+      cs.match = function (req) { var ks = Object.keys(guardado), i = 0; function prox() { if (i >= ks.length) return Promise.resolve(undefined); return guardado[ks[i++]].match(req).then(function (r) { return r || prox(); }); } return prox(); };
+      try { Object.defineProperty(G.CacheStorage, Symbol.hasInstance, { value: function (x) { return x === cs; } }); } catch (e) {}
+      def(G, 'caches', cs);
+    }
+  })();
+
   G.__extra = true;
 })(this);
 """#

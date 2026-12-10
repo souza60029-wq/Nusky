@@ -409,12 +409,28 @@ final class JSRodador: @unchecked Sendable {
             pedido.httpBody = corpo.data(using: .utf8)
         }
 
-        let tarefa = rede.dataTask(with: pedido) { [weak self] dados, resposta, falha in
-            guard let self else { return }
-            if let falha {
-                self.fila.async { self.responder(id: id, status: 0, cabecalhos: "{}", texto: "", erro: falha.localizedDescription) }
-                return
-            }
+        // Falha de rede passageira (tempo esgotado, conexão perdida, DNS) num GET: tenta de novo até 2 vezes antes de entregar o erro.
+        // Um módulo que falha uma vez derruba o app inteiro, e a rede móvel falha de vez em quando.
+        let pedidoBase = pedido
+        func lancar(_ tentativa: Int) {
+            var req = pedidoBase
+            if tentativa > 0 { req.timeoutInterval = 15 }
+            let tarefa = rede.dataTask(with: req) { [weak self] dados, resposta, falha in
+                guard let self else { return }
+                if let falha {
+                    let erroNS = falha as NSError
+                    let passageiro = erroNS.domain == NSURLErrorDomain
+                        && [NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost, NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed, NSURLErrorSecureConnectionFailed].contains(erroNS.code)
+                    if passageiro && metodoFinal == "GET" && tentativa < 2 {
+                        self.fila.async {
+                            guard self.fase != .fechado, self.tarefas[id] != nil else { return }
+                            lancar(tentativa + 1)
+                        }
+                        return
+                    }
+                    self.fila.async { self.responder(id: id, status: 0, cabecalhos: "{}", texto: "", erro: falha.localizedDescription) }
+                    return
+                }
             guard let dados, dados.count <= (guardar ? JSRodador.maximoBytesScript : JSRodador.maximoBytesResposta) else {
                 self.fila.async { self.responder(id: id, status: 0, cabecalhos: "{}", texto: "", erro: "resposta grande demais") }
                 return
@@ -442,8 +458,10 @@ final class JSRodador: @unchecked Sendable {
                 self.responder(id: id, status: status, cabecalhos: cabJSON, texto: texto, erro: "")
             }
         }
-        tarefas[id] = tarefa
-        tarefa.resume()
+            tarefas[id] = tarefa
+            tarefa.resume()
+        }
+        lancar(0)
     }
 
     /// Entrega a resposta ao JavaScript. Sempre na fila do JavaScript.

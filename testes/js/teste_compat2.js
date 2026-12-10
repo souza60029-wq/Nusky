@@ -269,6 +269,40 @@ ev(`
     return [info, erro, estranho, log, location.hash, history.length, history.scrollRestoration, new URL('rel', document.URL).pathname];
   `), [['/b', 'https://site.com/b', 4, 2, true], 'SecurityError', 'DataCloneError', ['pop:{"n":1}@/a', 'pop:{"b":2}@/outra', 'pop:{"n":1}@/a', 'hash:a?x=1#topo'], '#topo', 4, 'manual', '/rel'], 'history: pushState/replaceState/back/forward/go, popstate, hashchange, SecurityError e DataCloneError');
 
+  // ---------- globais da rodada 15: FontFace, onerror, document.fonts, caches ----------
+  ok(ev('typeof onerror !== "undefined" && onerror === null && onload === null && typeof onmessage !== "undefined" && window.onpopstate === null && document.onvisibilitychange === null'), 'onerror, onload, onmessage... existem como globais valendo null (bare onerror não dá ReferenceError)');
+  igual(await rodar(`
+    var f = new FontFace('Minha', 'url(x.woff2)', { weight: '700' });
+    var st0 = f.status; var carregou = await f.load();
+    document.fonts.add(f);
+    var ok2 = [st0, f.status, carregou === f, document.fonts.has(f), document.fonts.size, document.fonts === document.fonts, f.weight, f.family];
+    var visto = []; document.fonts.forEach(function (x) { visto.push(x.family); });
+    var ready = await document.fonts.ready;
+    var semNew; try { FontFace('a', 'b'); } catch (e) { semNew = e.name; }
+    document.fonts.delete(f);
+    return [ok2, visto, ready === document.fonts, document.fonts.check('16px X'), semNew, document.fonts.size];
+  `), [['unloaded', 'loaded', true, true, 1, true, '700', 'Minha'], ['Minha'], true, true, 'TypeError', 0], 'FontFace, document.fonts persistente com add/delete/has/forEach/ready');
+  igual(await rodar(`
+    var c = await caches.open('v1');
+    await c.put('/a', new Response('um'));
+    var m = await c.match('/a'), nao = await c.match('/b'), ks = (await c.keys()).length;
+    var dentro = [await m.text(), nao === undefined, ks, await caches.has('v1'), (await caches.keys())[0], (await caches.match('/a')) !== undefined];
+    var apagou = await c['delete']('/a'), depois = await c.match('/a');
+    var gone = await caches['delete']('v1');
+    return [dentro, apagou, depois === undefined, gone, await caches.has('v1')];
+  `), [['um', true, 1, true, 'v1', true], true, true, true, false], 'caches (Cache Storage) na memória: open/put/match/keys/delete');
+
+  // ---------- captura de exceções: trecho e definição da função ----------
+  const c2 = (() => { const v = require('vm'); const cx = v.createContext({}); cx.__parse = h => JSON.stringify(parse(h)); cx.__erro = () => {}; cx.__fim = () => {}; cx.__acordar = () => {}; cx.__aviso = () => {}; cx.__pedir = () => {};
+    cx.__pagina = { href: 'https://s.com/', protocolo: 'https:', host: 's.com', agente: 'UA', plataforma: 'iPhone', toque: true, largura: 375, altura: 812, escala: 2, escuro: false, capturar: true };
+    for (const f of ['moderno.js', 'ambiente.js', 'extra.js']) v.runInContext(fs.readFileSync(f, 'utf8'), cx); cx.__iniciar(JSON.stringify(parse('<html><body></body></html>'))); return cx; })();
+  vm.runInContext(`__fontesAv['https://x/a.js'] = 'linha1\\nvar a = 1;\\nvar q=(function(e){ Object.freeze(e); e.x = 1; })\\nfim';
+    var err = new Error('Attempted to assign to readonly property.'); err.line = 3; err.column = 40; err.sourceURL = 'https://x/a.js'; err.stack = '@\\nsort@[native code]\\nrX@\\nDl@';
+    __cap(err); var e2 = new Error('Minified React error #460; visit'); e2.stack = 'foo@'; __cap(e2);`, c2);
+  const pend2 = vm.runInContext('__pendencias()', c2);
+  ok(/readonly property\. @.*a\.js:3:40 => .*e\.x = 1/.test(pend2), 'captura: mostra arquivo:linha:coluna e o trecho do código ao redor do erro');
+  ok(/Definição de rX .*não achei nos módulos/.test(pend2) && !/Definição de foo/.test(pend2), 'captura: busca a função do topo da pilha e ignora o ruído do React');
+
   // ---------- diagnóstico de pendências ----------
   const pend = ev('__pendencias()');
   ok(/React: /.test(pend) && /Pedidos de dados feitos/.test(pend) && /document\.readyState: /.test(pend) && /Pedidos de rede sem resposta: \d+/.test(pend) && /Módulos não concluídos: \d+ de \d+/.test(pend) && /Temporizadores na fila: \d+/.test(pend), '__pendencias lista pedidos, módulos e temporizadores');
